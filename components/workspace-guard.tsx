@@ -5,7 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import Link from "next/link";
 import { useAuthSession } from "./auth-store";
 import { getCurrentUser } from "@/lib/authenticated-api";
-import { enterDemoSession, leaveClientSession } from "@/lib/session-coordinator";
+import { leaveClientSession } from "@/lib/session-coordinator";
 import { SessionNotice } from "./session-manager";
 
 export function WorkspaceGuard({ children }: { children: React.ReactNode }) {
@@ -18,7 +18,7 @@ export function WorkspaceGuard({ children }: { children: React.ReactNode }) {
   const [verification, setVerification] = useState<{ token: string; pathname: string; error?: string } | null>(null);
 
   useEffect(() => {
-    if (["anonymous", "logging-out", "logout-failed", "signed-out"].includes(status)) router.replace("/login");
+    if (["anonymous", "logging-out", "logout-failed", "signed-out", "demo"].includes(status)) router.replace("/login");
     if (status === "demo" || status === "restoring" || !token) return;
     let active = true;
     void getCurrentUser().then((result) => {
@@ -40,8 +40,10 @@ export function WorkspaceGuard({ children }: { children: React.ReactNode }) {
     return () => { active = false; };
   }, [pathname, router, status, token, attempt]);
 
-  if (status === "demo") return children;
-  const checked = verification?.token === token && verification?.pathname === pathname;
+  // A verified access token remains verified across client-side routes. Keep the
+  // shared shell mounted while the route-triggered /me recheck runs above.
+  // New/replaced tokens still require their first successful verification.
+  const checked = !!token && verification?.token === token;
   if (session && session.expiresAt > Date.now() && checked && !verification?.error) return children;
   const error = checked ? verification?.error : status === "paused" && !session ? "Could not restore your session. Please sign in again." : undefined;
   return <main className="workspace-page auth-gate" aria-busy={!error}>
@@ -49,6 +51,5 @@ export function WorkspaceGuard({ children }: { children: React.ReactNode }) {
     {error ? <><p role="alert">{error}</p>{session && <button className="button" type="button" onClick={() => setAttempt((value) => value + 1)}>Retry account check</button>}</> : <p role="status">Please wait while we check your sign-in.</p>}
     <SessionNotice />
     <p><Link href="/login" onClick={leaveClientSession}>Back to sign in</Link></p>
-    <p><Link href={pathname} onClick={enterDemoSession}>Explore sample workspace</Link></p>
   </main>;
 }

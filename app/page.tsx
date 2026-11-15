@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { DemoLink } from "@/components/demo-link";
+
 import {
   ArrowRight,
   Check,
@@ -37,7 +37,7 @@ function ProductPreview() {
       <div className="preview-topbar">
         <Brand />
         <span className="preview-search"><Search size={14} /> Search Gmail and Drive</span>
-        <span className="avatar">AK</span>
+        <span className="avatar"><HardDrive size={18} /></span>
       </div>
       <div className="preview-body">
         <aside className="preview-sidebar">
@@ -50,18 +50,17 @@ function ProductPreview() {
         <div className="preview-content">
           <div className="preview-heading">
             <div><span className="eyebrow">GOOD MORNING</span><h3>Your storage, under control.</h3></div>
-            <span className="sync-pill"><span /> Synced 4m ago</span>
+            <span className="sync-pill">Sign in to connect</span>
           </div>
           <div className="metric-grid">
-            <div className="metric featured"><span>Sample laptop storage</span><strong>56%</strong><div className="meter"><i /></div><small>Sample laptop · 286 GB of 512 GB</small></div>
-            <div className="metric"><span>Cloud review</span><strong>3 <em>proposals</em></strong><small>Gmail and Drive sample data</small></div>
-            <div className="metric"><span>Protected items</span><strong>2</strong><small>Safe from cleanup</small></div>
-            <div className="metric"><span>Recommendations</span><strong>3</strong><small>Ready for review</small></div>
+            <div className="metric featured"><span>Laptop storage</span><strong><HardDrive /></strong><small>Pair your companion to receive capacity reports</small></div>
+            <div className="metric"><span>Google account</span><strong><Mail /></strong><small>Connect your registered email</small></div>
+            <div className="metric"><span>Folder scans</span><strong><FolderSync /></strong><small>Select a folder in the companion</small></div>
+            <div className="metric"><span>Account content</span><strong><Search /></strong><small>Read-only Gmail and Drive metadata</small></div>
           </div>
           <div className="recommendation-card">
-            <div className="recommendation-title"><span className="icon-tile"><Sparkles size={17} /></span><div><b>High-impact recommendations</b><small>Nothing changes without your approval</small></div><DemoLink href="/app/proposals">Review sample recommendations →</DemoLink></div>
-            <div className="recommendation-row"><span className="file-icon amber"><Mail size={16} /></span><span><b>Old newsletters and promotions</b><small>Gmail · 2 sample candidates</small></span><strong>12 MB</strong><span className="risk low">LOW RISK</span></div>
-            <div className="recommendation-row"><span className="file-icon plum"><FolderSync size={16} /></span><span><b>Duplicate project exports</b><small>Google Drive · 1 sample copy</small></span><strong>1.4 GB</strong><span className="risk review">REVIEW</span></div>
+            <div className="recommendation-title"><span className="icon-tile"><Sparkles size={17} /></span><div><b>Your own sources</b><small>Account data appears only after authorization</small></div><Link href="/app/connections">Open connections →</Link></div>
+            <p>Sign in to view your registered devices and connect Google. No sample files, storage totals or recommendations are presented as your data.</p>
           </div>
         </div>
       </div>
@@ -103,12 +102,12 @@ export default function Home() {
 
       <section className="safety-section" id="security">
         <div className="wrap safety-grid">
-          <div className="safety-visual"><div className="orb"><LockKeyhole size={34} /></div><div className="approval-card"><span className="approval-icon"><Fingerprint /></span><div><small>DESTRUCTIVE ACTION</small><b>Approval required</b><p>Review exact items before cleanup</p></div><DemoLink className="approval-link" href="/app/proposals/newsletters">Review sample items</DemoLink></div></div>
+          <div className="safety-visual"><div className="orb"><LockKeyhole size={34} /></div><div className="approval-card"><span className="approval-icon"><Fingerprint /></span><div><small>DESTRUCTIVE ACTION</small><b>Approval required</b><p>Review exact items before cleanup</p></div><Link className="approval-link" href="/app/proposals/newsletters">View connected items</Link></div></div>
           <div className="safety-copy"><span className="eyebrow light">SAFETY BY DESIGN</span><h2>AI can suggest.<br />Only you can approve.</h2><p>Guardrail treats every cleanup action as a proposal—not a command. You can inspect exact items, understand the reason, and change the selection before execution.</p><ul><li><ShieldCheck /> Scoped, least-privilege access</li><li><FileCheck2 /> Item-level approval records</li><li><FolderSync /> Revalidation before execution</li></ul></div>
         </div>
       </section>
 
-      <section className="cta wrap"><div><span className="eyebrow">YOUR DIGITAL LIFE, WITH LESS NOISE</span><h2>Review clutter. Monitor device storage.</h2></div><DemoLink className="button amber" href="/app/dashboard">Explore sample dashboard <ArrowRight size={17} /></DemoLink></section>
+      <section className="cta wrap"><div><span className="eyebrow">YOUR DIGITAL LIFE, WITH LESS NOISE</span><h2>Review clutter. Monitor device storage.</h2></div><Link className="button amber" href="/app/dashboard">Open your workspace <ArrowRight size={17} /></Link></section>
       <footer className="footer wrap"><Brand /><span>© 2026 Guardrail. Thoughtful cleanup, by design.</span><div><Link href="/security">Security</Link><Link href="/privacy">Privacy</Link></div></footer>
     </main>
   );

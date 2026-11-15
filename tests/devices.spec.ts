@@ -3,7 +3,8 @@ import { randomUUID } from "node:crypto";
 import type { RegisteredDevice } from "../lib/device-api";
 import type { DevicePairing } from "../lib/device-api";
 
-test.beforeEach(async ({ page }) => {
+test.beforeEach(async ({ page, context }) => {
+  await context.route("**/api/v1/google-storage", route => route.fulfill({ status: route.request().method() === "OPTIONS" ? 204 : 503, headers: { "Access-Control-Allow-Origin": "http://localhost:3100", "Access-Control-Allow-Methods": "GET", "Access-Control-Allow-Headers": "Authorization" } }));
   // Observe protocol launch requests without opening real native apps during tests.
   await page.addInitScript(() => {
     Object.defineProperty(navigator, "userAgent", { configurable: true, value: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)" });
@@ -202,15 +203,13 @@ test("malformed registration success does not claim a device was paired or silen
   await expect(page.getByRole("dialog").getByRole("alert")).toContainText("Could not confirm the device change");
   expect(state.posts).toBe(1);
 });
-test("explicit demo mode keeps sample pairing isolated from all real device APIs", async ({ page, context }) => {
+test("legacy demo markers cannot expose sample pairing or access real device APIs", async ({ page, context }) => {
   let calls = 0;
   await context.route("**/api/v1/devices**", async (route) => { calls++; await route.fulfill({ status: 500 }); });
-  await page.goto("/login");
-  await page.getByRole("link", { name: /Explore without signing in/ }).click();
+  await page.addInitScript(() => localStorage.setItem("guardrail.auth.coordination.v1", JSON.stringify({ revision: "71e23186-bc0e-4f4c-bdf5-ac0df68cf038", state: "demo", message: "" })));
   await page.goto("/app/devices");
-  await expect(page.getByText("Sample device data.", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Add device", exact: true }).click();
-  await expect(page.getByRole("dialog", { name: "Add a demo device" })).toBeVisible();
+  await expect(page).toHaveURL(/\/login$/);
+  await expect(page.getByRole("dialog", { name: "Add a demo device" })).toHaveCount(0);
   expect(calls).toBe(0);
 });
 

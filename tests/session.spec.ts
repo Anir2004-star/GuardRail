@@ -249,9 +249,8 @@ test("explicitly leaving during restoration prevents the late response from rest
     await page.getByRole("link", { name: "Back to sign in", exact: true }).click();
     await expect(page).toHaveURL(/\/login$/);
   } finally { release(); }
-  await page.getByRole("link", { name: /Explore without signing in/ }).click();
-  await expect(page.locator(".sidebar-profile")).toContainText("Demo workspace");
-  await expect(page.locator(".sidebar-profile")).not.toContainText(user.name);
+  await expect(page.getByRole("link", { name: /Explore without signing in/ })).toHaveCount(0);
+  await expect(page.locator(".sidebar-profile")).toHaveCount(0);
 });
 
 function completeLogout(route: Route) {

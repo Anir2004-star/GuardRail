@@ -66,7 +66,7 @@ test("real sign-in sends exact credentials once, includes cookies, and stores no
   await expect(page).toHaveURL(/\/app\/dashboard$/);
   await expect(page.locator(".sidebar-profile")).toContainText(user.name);
   await expect(page.locator(".sidebar-profile")).toContainText("Registered account");
-  await expect(page.locator(".demo-banner")).toContainText("Storage data and cleanup actions are still demos");
+  await expect(page.locator(".demo-banner")).toHaveCount(0);
   const stored = await page.evaluate(() => JSON.stringify({ local: { ...localStorage }, session: { ...sessionStorage } }));
   for (const secret of [password, accessToken, refreshToken, user.email, user.name]) expect(stored).not.toContain(secret);
   expect(await page.evaluate(() => document.cookie)).not.toContain(refreshToken);

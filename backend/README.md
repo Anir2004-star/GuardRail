@@ -1061,3 +1061,8 @@ step 19. See [STORAGE_REPORTS.md](STORAGE_REPORTS.md) for the API/data policy an
 - [Refresh token replay protection, RFC 9700 section 4.14.2](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14.2)
 - [Prisma 7 interactive transactions](https://www.prisma.io/docs/orm/v7/prisma-client/queries/transactions)
 - [Bearer authorization headers, RFC 6750](https://www.rfc-editor.org/rfc/rfc6750.html#section-2.1)
+# Real Google account connection
+
+See [GOOGLE_STORAGE.md](./GOOGLE_STORAGE.md) for Gmail/Drive setup, same-email
+read-only authorization, metadata limits and verification. Signed-in pages no
+longer load sample data or simulate cleanup/assistant actions.

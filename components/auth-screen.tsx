@@ -7,7 +7,7 @@ import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { ArrowLeft, Eye, EyeOff } from "lucide-react";
 import { registerAccount } from "@/lib/registration-api";
-import { enterDemoSession, signInAccount } from "@/lib/session-coordinator";
+import { signInAccount } from "@/lib/session-coordinator";
 import { SessionNotice } from "./session-manager";
 import { validateAccountPassword } from "@/lib/password-validation";
 import { requestPasswordReset, RESET_REQUEST_MESSAGE } from "@/lib/password-reset-api";
@@ -174,7 +174,6 @@ export function AuthScreen({ mode }: { mode: "login" | "signup" | "forgot" }) {
           {verificationEmail && <ResendVerification email={verificationEmail} />}
           {!forgot && <GoogleSignIn key={mode} mode={signup ? "signup" : "login"} disabled={isSubmitting || signedIn || accountCreated} onBusy={setGoogleBusy} onSuccess={() => { resetField("password"); resetField("confirm"); setSignedIn(true); router.replace("/app/dashboard"); }} />}
           <p className="auth-foot">{signup || forgot ? <Link href="/login">Back to sign in</Link> : <>New here? <Link href="/signup">Create an account</Link></>}</p>
-          <Link className="full-link" href="/app/dashboard" onClick={enterDemoSession}>Explore without signing in →</Link>
           <p className="muted-copy">{signup ? "Your password is sent to the backend and stored only as a hash. It is not saved in browser storage." : forgot ? "Reset links expire after a short time and can be used once." : "Your password is sent securely to the backend over HTTPS in production. It is never saved in browser storage."}</p>
         </div>
       </section>

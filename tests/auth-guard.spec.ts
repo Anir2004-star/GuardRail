@@ -18,7 +18,7 @@ async function routeApi(context: BrowserContext, endpoint: string, handler: (rou
   });
 }
 
-test("direct anonymous workspace access waits for restoration then redirects; explicit demo sends no protected requests", async ({ page, context }) => {
+test("direct anonymous workspace access waits for restoration then requires sign-in", async ({ page, context }) => {
   let release!: () => void;
   let arrived!: () => void;
   let privateRequests = 0;
@@ -35,10 +35,9 @@ test("direct anonymous workspace access waits for restoration then redirects; ex
   } finally { release(); }
   await expect(page).toHaveURL(/\/login$/);
   expect(privateRequests).toBe(0);
-  await page.getByRole("link", { name: /Explore without signing in/ }).click();
-  await expect(page.getByRole("heading", { name: "Google account storage" })).toBeVisible();
+  await expect(page.getByRole("link", { name: /Explore without signing in/ })).toHaveCount(0);
   await page.reload();
-  await expect(page.locator(".sidebar-profile")).toContainText("Demo workspace");
+  await expect(page.locator(".sidebar-profile")).toHaveCount(0);
   expect(privateRequests).toBe(0);
 });
 
@@ -111,14 +110,14 @@ for (const failure of ["connection", 403, 500] as const) {
   });
 }
 
-test("public pages stay accessible and their demo link explicitly enables only sample workspace access", async ({ page, context }) => {
+test("public pages stay accessible while workspace links still require authentication", async ({ page, context }) => {
   let authRequests = 0;
-  await context.route("**/api/v1/auth/**", async (route) => { authRequests++; await route.abort("failed"); });
+  await context.route("**/api/v1/auth/**", async (route) => { authRequests++; await route.fulfill({ status: 401, headers: cors }); });
   await page.goto("/features");
   await expect(page.locator("main h1")).toBeVisible();
-  await page.getByRole("link", { name: "Explore demo", exact: true }).click();
-  await expect(page.locator(".sidebar-profile")).toContainText("Demo workspace");
-  expect(authRequests).toBe(0);
+  await page.getByRole("link", { name: "Open workspace", exact: true }).click();
+  await expect(page).toHaveURL(/\/login$/);
+  expect(authRequests).toBeGreaterThan(0);
 });
 
 test("a paused restoration without an access token offers sign-in rather than an ineffective account retry", async ({ page, context }) => {

@@ -28,8 +28,31 @@ model User {
   passwordResetTokens PasswordResetToken[]
   emailVerificationTokens EmailVerificationToken[]
   devices         Device[]
+  googleStorage   GoogleStorageConnection?
+  storageChallenges GoogleStorageChallenge[]
 
   @@map("users")
+}
+
+model GoogleStorageConnection {
+  userId String @id @map("user_id") @db.Uuid
+  subject String @db.VarChar(255)
+  email String
+  refreshCipher String @map("refresh_cipher")
+  connectedAt DateTime @default(now()) @map("connected_at") @db.Timestamptz(3)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@map("google_storage_connections")
+}
+
+model GoogleStorageChallenge {
+  stateHash String @id @map("state_hash") @db.Char(64)
+  userId String @map("user_id") @db.Uuid
+  verifierCipher String @map("verifier_cipher")
+  nonceHash String @map("nonce_hash") @db.Char(64)
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(3)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([expiresAt])
+  @@map("google_storage_challenges")
 }
 
 model RefreshSession {

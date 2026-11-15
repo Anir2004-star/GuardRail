@@ -1,0 +1,10 @@
+# Replace signed-in demo data with owner-scoped real sources
+
+User explicitly requests removal of mock data throughout the app and connection to the registered email. Proceed with read-only metadata access. No deletion, organization, fabricated AI, totals or alerts.
+
+1. Test Google token encryption, same-email identity binding, quota parsing and bounded metadata normalization first. Add owner-linked GoogleConnection and single-use browser-bound OAuth state tables; preserve existing users and devices.
+2. Implement authenticated start/status/disconnect, browser-bound PKCE callback and read-only Google metadata reads. Encrypt server-side credentials with a dedicated key; never send provider tokens to the browser or log callback query secrets. Require exact verified registered email. Fixed redirects, no arbitrary provider URLs. Fail closed if configuration is missing.
+3. Replace dashboard and every workspace route with account-backed views. Preserve device CRUD, pairing and reports. Profile comes from auth session; storage comes from Google, device storage from companion. Unknown values are unavailable, not zero. Remove demo status, notification badges, fabricated recommendations and sample assistant actions. Show unsupported features honestly.
+4. Verify security/unit tests, database migrations, frontend lint/types/build and focused browser tests including missing connection, real snapshot display and legacy demo data isolation. Document Google Cloud API/scope/redirect setup and precise pending configuration. Real external access requires the user's browser consent; tests use isolated fixtures only.
+
+First sync reads current Google quota and at most 50 recent Gmail message metadata plus 100 Drive file metadata records. Clearly label bounded coverage; never infer whole-mailbox Gmail size from these records or total-minus-Drive. No email bodies/attachments/file contents. No provider metadata or credentials in browser persistence. Fetch live on explicit refresh, without a background mailbox index.
