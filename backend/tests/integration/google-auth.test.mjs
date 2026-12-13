@@ -58,14 +58,37 @@ test("explicit Google signup creates a passwordless account and normal safe sess
   assert.equal(await prisma.refreshSession.count({ where: { userId: stored.id } }), 2);
   assert.equal((await prisma.user.findUnique({ where: { id: stored.id } })).email, stored.email);
 });
-test("login cannot register users; matching-email signup/login cannot silently link an existing account", async () => {
+test("Google login recognizes a verified existing Gmail without registering another account", async () => {
   const user = await registerUser({ firstName: "Existing", lastName: "User", email: `existing-${randomUUID()}@gmail.com`, password: "Existing Passphrase!42" });
   const count = await prisma.user.count();
   await assert.rejects(complete(await flow("login")), rejected(409));
-  await assert.rejects(complete(await flow("login", { email: user.email })), rejected(409));
   await assert.rejects(complete(await flow("signup", { email: user.email })), rejected(409));
+  const login = await flow("login", { email: user.email });
+  assert.equal((await complete(login)).body.user.id, user.id);
+  await assert.rejects(complete(await flow("login", { email: user.email })), rejected(409));
   assert.equal(await prisma.user.count(), count);
-  assert.equal((await prisma.user.findUnique({ where: { id: user.id } })).googleSubject, null);
+  assert.equal((await prisma.user.findUnique({ where: { id: user.id } })).googleSubject, login.payload.sub);
+});
+test("a pending Gmail and a third-party email cannot be bound by Google login", async () => {
+  const password = "Existing Passphrase!42";
+  const pending = await registerPendingUser({ firstName: "Pending", lastName: "User", email: `pending-${randomUUID()}@gmail.com`, password });
+  const external = await registerUser({ firstName: "External", lastName: "User", email: `existing-${randomUUID()}@example.org`, password });
+  for (const user of [pending, external]) {
+    await assert.rejects(complete(await flow("login", { email: user.email })), rejected(409));
+    assert.equal((await prisma.user.findUnique({ where: { id: user.id } })).googleSubject, null);
+  }
+});
+test("legacy Gmail sign-in requires the same Google subject as the stored connection", async () => {
+  const user = await registerPendingUser({ firstName: "Legacy", lastName: "User", email: `legacy-${randomUUID()}@gmail.com`, password: "Existing Passphrase!42" });
+  await prisma.user.update({ where: { id: user.id }, data: { emailVerificationExempt: true } });
+  const login = await flow("login", { email: user.email });
+  await prisma.googleStorageConnection.create({ data: { userId: user.id, email: user.email, subject: login.payload.sub, refreshCipher: "test-placeholder" } });
+  await assert.rejects(complete(await flow("login", { email: user.email })), rejected(409));
+  assert.equal((await complete(login)).body.user.id, user.id);
+  const stored = await prisma.user.findUniqueOrThrow({ where: { id: user.id } });
+  assert.equal(stored.googleSubject, login.payload.sub);
+  assert.ok(stored.emailVerifiedAt);
+  assert.equal(stored.emailVerificationExempt, false);
 });
 test("link requires correct existing password and binds Google subject without changing names or password", async () => {
   const password = "  Existing Passphrase!42  ";

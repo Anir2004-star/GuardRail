@@ -1,12 +1,12 @@
 import { test, expect } from '@playwright/test';
-const headers = { 'Access-Control-Allow-Origin': 'http://localhost:3100', 'Access-Control-Allow-Credentials': 'true', 'Access-Control-Allow-Headers': 'Authorization, Content-Type', 'Access-Control-Allow-Methods': 'GET, POST, DELETE' };
 const user = { id: '71e23186-bc0e-4f4c-bdf5-ac0df68cf038', name: 'Actual Owner', firstName: 'Actual', middleName: null, lastName: 'Owner', email: 'actual@example.org', createdAt: '2026-11-01T12:00:00.000Z' };
-test('account pages discard legacy sample data and display only owner/provider results', async ({ page, context }) => {
+test('account pages discard legacy sample data and display only owner/provider results', async ({ page, context, baseURL }) => {
+  const headers = { 'Access-Control-Allow-Origin': new URL(baseURL!).origin, 'Access-Control-Allow-Credentials': 'true', 'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-Google-Page-Cursor', 'Access-Control-Allow-Methods': 'GET, POST, DELETE' };
   await context.addCookies([{ name: 'guardrail_refresh', value: 'A'.repeat(43), domain: 'localhost', path: '/api/v1/auth', httpOnly: true }]);
   await context.route('**/api/v1/auth/**', route => route.fulfill({ headers, json: new URL(route.request().url()).pathname.endsWith('/me') ? { user } : { user, accessToken: 'real-owner-access', tokenType: 'Bearer', expiresIn: 900 } }));
   await context.route('**/api/v1/devices', route => route.fulfill({ headers, json: { devices: [] } }));
   let connected = false;
-  await context.route('**/api/v1/google-storage', route => route.fulfill(route.request().method() === 'OPTIONS' ? { status: 204, headers } : { headers, json: { configured: true, connected, email: user.email, connectedAt: connected ? '2026-11-15T01:00:00Z' : null, snapshot: connected ? { fetchedAt: '2026-11-15T01:01:00Z', quota: { usedBytes: 2048, driveBytes: 1024, limitBytes: 4096 }, gmail: { partial: true, items: [{ id: 'email1', name: 'Real provider subject', bytes: 123, type: 'Email', modifiedAt: null }] }, drive: { partial: false, items: [] } } : null } }));
+  await context.route('**/api/v1/google-storage', route => route.fulfill(route.request().method() === 'OPTIONS' ? { status: 204, headers } : { headers, json: { configured: true, connected, email: user.email, connectedAt: connected ? '2026-11-15T01:00:00Z' : null, snapshot: connected ? { fetchedAt: '2026-11-15T01:01:00Z', quota: { usedBytes: 2048, driveBytes: 1024, limitBytes: 4096 }, gmail: { partial: true, items: [{ id: 'email1', name: 'Real provider subject', bytes: 123, type: 'Email', modifiedAt: null }] }, drive: { partial: true, nextCursor: 'drive-next', items: [{ id: 'file1', name: 'Tiny file.pdf', bytes: 200, type: 'application/pdf', modifiedAt: null }, { id: 'copy1', name: 'Tiny file (2).pdf', bytes: 200, type: 'application/pdf', modifiedAt: null }, { id: 'folder1', name: 'Old folder', bytes: null, type: 'application/vnd.google-apps.folder', modifiedAt: null }] } } : null } }));
   await page.addInitScript(() => localStorage.setItem('guardrail-frontend-demo-v1', JSON.stringify({ state: { profile: { name: 'Fake Sample', email: 'sample@example.com' }, items: [{ name: 'Secret fake file' }] }, version: 3 })));
   await page.goto('/app/dashboard');
   await expect(page.getByRole('heading', { name: 'Storage overview' })).toBeVisible();
@@ -23,6 +23,75 @@ test('account pages discard legacy sample data and display only owner/provider r
   await page.goto('/app/search');
   await expect(page.getByText('Real provider subject')).toBeVisible();
   await expect(page.locator('main')).not.toContainText('Secret fake file');
+  await page.goto('/app/cleanup');
+  await expect(page.getByRole('heading', { name: 'Suggested folders and labels' })).toBeVisible();
+  await page.getByText('Other messages (1)', { exact: true }).click();
+  await expect(page.getByRole('checkbox', { name: 'Real provider subject', exact: true })).toBeVisible();
+  await expect(page.getByText('Possible Drive copies (1 groups)', { exact: true })).toBeVisible();
+  let submitted: string[] = [];
+  await context.route('**/api/v1/google-storage/drive/trash', async route => {
+    if (route.request().method() === 'OPTIONS') { await route.fulfill({ status: 204, headers }); return; }
+    submitted = route.request().postDataJSON().ids;
+    await route.fulfill({ headers, json: { results: submitted.map(id => ({ id, status: 'trashed' })) } });
+  });
+  const copyRow = page.getByRole('listitem').filter({ has: page.getByRole('checkbox', { name: 'Tiny file (2).pdf (File)', exact: true }) });
+  await expect(copyRow.getByRole('link', { name: 'Open in Google Drive' })).toHaveAttribute('href', 'https://drive.google.com/file/d/copy1/view');
+  await page.getByRole('checkbox', { name: 'Tiny file (2).pdf (File)' }).check();
+  await expect(page.getByRole('button', { name: 'Delete selected (1)' })).toBeEnabled();
+  await page.getByRole('checkbox', { name: 'Old folder (Folder)' }).check();
+  await page.getByRole('button', { name: 'Delete selected (2)' }).click();
+  const confirmation = page.getByRole('dialog');
+  await expect(confirmation).toContainText('folder’s contents will also be affected');
+  await confirmation.getByRole('button', { name: 'Cancel' }).click();
+  expect(submitted).toEqual([]);
+  await page.getByRole('button', { name: 'Delete selected (2)' }).click();
+  await confirmation.getByRole('button', { name: 'Confirm move to Trash' }).click();
+  await expect(page.getByText('2 items moved to Drive Trash or already there.')).toBeVisible();
+  expect(submitted).toEqual(['copy1', 'folder1']);
+  const nextFiles = Array.from({ length: 11 }, (_, index) => ({ id: `additional${index}`, name: `Additional file ${index}.pdf`, bytes: index + 1, type: 'application/pdf', modifiedAt: null }));
+  await context.route('**/api/v1/google-storage/page/active/drive', async route => {
+    if (route.request().method() === 'OPTIONS') { await route.fulfill({ status: 204, headers }); return; }
+    expect(route.request().headers()['x-google-page-cursor']).toBe(Buffer.from('drive-next').toString('base64url'));
+    await route.fulfill({ headers, json: { configured: true, connected: true, email: user.email, connectedAt: null, snapshot: {
+      fetchedAt: '2026-11-15T01:01:00Z', quota: { usedBytes: 2048, driveBytes: 1024, limitBytes: 4096 },
+      gmail: { partial: false, items: [] }, drive: { partial: false, items: nextFiles },
+    } } });
+  });
+  const batchSizes: number[] = [];
+  await context.route('**/api/v1/google-storage/drive/trash', async route => {
+    if (route.request().method() === 'OPTIONS') { await route.fulfill({ status: 204, headers }); return; }
+    const ids: string[] = route.request().postDataJSON().ids;
+    batchSizes.push(ids.length);
+    await route.fulfill({ headers, json: { results: ids.map(id => ({ id, status: 'trashed' })) } });
+  });
+  await page.getByRole('button', { name: 'Load more Drive items' }).click();
+  for (const file of nextFiles) await page.getByRole('checkbox', { name: `${file.name} (File)`, exact: true }).check();
+  await page.getByRole('button', { name: 'Delete selected (11)' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Confirm move to Trash' }).click();
+  await expect(page.getByText('11 items moved to Drive Trash or already there.')).toBeVisible();
+  expect(batchSizes).toEqual([10, 1]);
+  let gmailSubmitted: string[] = [];
+  await context.route('**/api/v1/google-storage/gmail/trash', async route => {
+    if (route.request().method() === 'OPTIONS') { await route.fulfill({ status: 204, headers }); return; }
+    gmailSubmitted = route.request().postDataJSON().ids;
+    await route.fulfill({ headers, json: { results: gmailSubmitted.map(id => ({ id, status: 'trashed' })) } });
+  });
+  await context.route('**/api/v1/google-storage/trash', async route => {
+    if (route.request().method() === 'OPTIONS') { await route.fulfill({ status: 204, headers }); return; }
+    await route.fulfill({ headers, json: { configured: true, connected: true, email: user.email, connectedAt: null, snapshot: {
+      fetchedAt: '2026-11-15T01:01:00Z', quota: { usedBytes: 2048, driveBytes: 1024, limitBytes: 4096 },
+      gmail: { partial: false, items: [{ id: 'email1', name: 'Real provider subject', bytes: 123, type: 'Email', modifiedAt: null }] },
+      drive: { partial: false, items: [] },
+    } } });
+  });
+  await page.getByRole('checkbox', { name: 'Real provider subject', exact: true }).check();
+  await page.getByRole('button', { name: 'Move Gmail selection to Trash (1)' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Confirm move to Gmail Trash' }).click();
+  await expect(page.getByText('1 moved to Gmail Trash.')).toBeVisible();
+  expect(gmailSubmitted).toEqual(['email1']);
+  await page.getByText('Trash', { exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Gmail Trash', exact: true })).toBeVisible();
+  await expect(page.getByText('Real provider subject', { exact: true })).toBeVisible();
   await page.goto('/app/assistant');
   await expect(page.getByRole('heading', { name: 'AI Assistant', exact: true })).toBeVisible();
   await page.getByRole('combobox', { name: 'Assistant scope' }).selectOption('devices');

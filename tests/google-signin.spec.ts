@@ -28,6 +28,8 @@ async function setup(context: BrowserContext, status = 200, completionStatus = 2
 test("Google login binds the SDK nonce, establishes a guarded session and stores no credentials", async ({ page, context }) => {
   const requests = await setup(context);
   await page.goto("/login");
+  await expect(page.getByRole("button", { name: "Link existing account with Google" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Sign in", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Continue with Google", exact: true }).click();
   await expect(page.getByRole("button", { name: "Choose Google account" })).toBeVisible();
   expect(await page.evaluate(() => {
@@ -47,20 +49,6 @@ test("Google signup explicitly sends signup intent without requiring a privacy c
   await page.getByRole("button", { name: "Choose Google account" }).click();
   await expect(page).toHaveURL(/\/app\/dashboard$/);
   expect(requests[1].body).toEqual({ intent: "signup", credential });
-});
-test("linking requires an existing password, preserves its exact value and clears it after success", async ({ page, context }) => {
-  const requests = await setup(context);
-  await page.goto("/login");
-  await page.getByRole("button", { name: "Link existing account with Google", exact: true }).click();
-  await page.getByRole("button", { name: "Verify and link Google account" }).click();
-  expect(requests).toHaveLength(0);
-  const password = "  Existing Password!42  ";
-  await page.getByLabel("Existing account password").fill(password);
-  await page.getByRole("button", { name: "Verify and link Google account" }).click();
-  await page.getByRole("button", { name: "Choose Google account" }).click();
-  await expect(page).toHaveURL(/\/app\/dashboard$/);
-  expect(requests[1].body).toEqual({ intent: "link", credential, password });
-  expect(await page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }))).not.toContain(password);
 });
 test("unconfigured Google sign-in shows a safe error and leaves password login available", async ({ page, context }) => {
   await setup(context, 503);
@@ -89,7 +77,7 @@ for (const status of [401, 409]) {
     await page.getByRole("button", { name: "Continue with Google", exact: true }).click();
     await page.getByRole("button", { name: "Choose Google account" }).click();
     const section = page.getByRole("region", { name: "Google sign-in", exact: true });
-    await expect(section.getByRole("alert")).toContainText(status === 409 ? "Sign up with Google first" : "Google sign-in could not complete");
+    await expect(section.getByRole("alert")).toContainText(status === 409 ? "Use the verified Gmail address on your account" : "Google sign-in could not complete");
     await expect(page).toHaveURL(/\/login$/);
     await expect(page.locator("body")).not.toContainText(credential);
     expect(requests.filter((request) => request.path.endsWith("complete"))).toHaveLength(1);

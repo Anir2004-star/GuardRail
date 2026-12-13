@@ -5,12 +5,13 @@ export type GoogleIntent = "login" | "signup" | "link";
 export type GoogleInput = { intent: GoogleIntent; credential: string; password?: string };
 const apiUrl = () => (process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000").replace(/\/$/, "");
 function failure(status: number, code?: string): string {
-  if (code === "EMAIL_NOT_VERIFIED") return "Verify your email before linking or signing in. Check your inbox or use Resend verification email.";
+  if (code === "EMAIL_NOT_VERIFIED") return "Verify your email before signing in. Check your inbox or use Resend verification email.";
   if (status === 503) return "Google sign-in is unavailable. Use email and password, or try again later.";
   if (status === 403) return "Google sign-in is unavailable from this website address.";
   if (status === 429) return "Too many Google sign-in attempts. Please try again later.";
-  if (code === "GOOGLE_EMAIL_VERIFICATION_REQUIRED") return "Register with email and password first, then link your Google account.";
-  if (status === 409) return "Sign up with Google first, or use Link existing account with Google and your existing password.";
+  if (code === "GOOGLE_EMAIL_VERIFICATION_REQUIRED") return "Register with email and password to verify your email address.";
+  if (code === "GOOGLE_ACCOUNT_EXISTS") return "You already have an account. Use the sign-in page.";
+  if (status === 409) return "Use the verified Gmail address on your account, or sign in with your password.";
   return "Google sign-in could not complete. Start again and check your account details.";
 }
 const options = { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "include", cache: "no-store", redirect: "error" } as const;

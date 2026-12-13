@@ -21,7 +21,11 @@ function oauth() {
   return new OAuth2Client({ clientId: googleClientId(), clientSecret: secret, redirectUri: redirect, transporterOptions: { timeout: 5000, retry: false } });
 }
 export function storageConfigured() { try { oauth(); return true; } catch { return false; } }
-export async function beginStorage(userId: string, email: string) {
+const driveWriteScope = "https://www.googleapis.com/auth/drive";
+const driveMetadataScope = "https://www.googleapis.com/auth/drive.metadata.readonly";
+const gmailMetadataScope = "https://www.googleapis.com/auth/gmail.metadata";
+const gmailWriteScope = "https://www.googleapis.com/auth/gmail.modify";
+export async function beginStorage(userId: string, email: string, driveTrash = false, gmailTrash = false) {
   const client = oauth();
   const state = randomBytes(32).toString("base64url"); const nonce = randomBytes(32).toString("base64url");
   const { codeVerifier, codeChallenge } = await client.generateCodeVerifierAsync();
@@ -30,7 +34,12 @@ export async function beginStorage(userId: string, email: string) {
     await tx.googleStorageChallenge.deleteMany({ where: { OR: [{ userId }, { expiresAt: { lt: new Date() } }] } });
     await tx.googleStorageChallenge.create({ data: { stateHash: hash(state), userId, verifierCipher: seal(codeVerifier, userId), nonceHash: hash(nonce), expiresAt: new Date(Date.now() + 300000) } });
   });
-  return { state, url: client.generateAuthUrl({ access_type: "offline", prompt: "consent", scope: STORAGE_SCOPES, state, nonce, login_hint: email, code_challenge: codeChallenge, code_challenge_method: CodeChallengeMethod.S256, include_granted_scopes: false }) };
+  const scopes = STORAGE_SCOPES.map(scope => {
+    if (driveTrash && scope === driveMetadataScope) return driveWriteScope;
+    if (gmailTrash && scope === gmailMetadataScope) return gmailWriteScope;
+    return scope;
+  });
+  return { state, url: client.generateAuthUrl({ access_type: "offline", prompt: "consent", scope: scopes, state, nonce, login_hint: email, code_challenge: codeChallenge, code_challenge_method: CodeChallengeMethod.S256, include_granted_scopes: false }) };
 }
 export async function completeStorage(input: unknown, cookie: string | undefined) {
   const parsed = z.object({ state: z.string().regex(/^[A-Za-z0-9_-]{43}$/), code: z.string().min(1).max(4096) }).safeParse(input);
@@ -46,7 +55,8 @@ export async function completeStorage(input: unknown, cookie: string | undefined
   const client = oauth();
   try {
     const { tokens } = await client.getToken({ code: parsed.data.code, codeVerifier: unseal(challenge.verifierCipher, user.id) });
-    if (!tokens.id_token || !tokens.refresh_token || !STORAGE_SCOPES.filter(s => s.startsWith("https:")).every(s => tokens.scope?.split(" ").includes(s))) throw unavailable();
+    const granted = tokens.scope?.split(" ") || [];
+    if (!tokens.id_token || !tokens.refresh_token || !STORAGE_SCOPES.filter(s => s.startsWith("https:")).every(s => granted.includes(s) || (s === driveMetadataScope && granted.includes(driveWriteScope)) || (s === gmailMetadataScope && granted.includes(gmailWriteScope)))) throw unavailable();
     const ticket = await client.verifyIdToken({ idToken: tokens.id_token, audience: googleClientId() });
     const claims = ticket.getPayload();
     if (!claims || typeof claims.nonce !== "string" || hash(claims.nonce) !== challenge.nonceHash) throw unavailable();
@@ -81,7 +91,61 @@ export async function disconnectStorage(userId: string) {
 }
 const text = z.string().max(2048);
 const numericBytes = z.string().regex(/^\d+$/).transform(Number).pipe(z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER));
-export async function readStorage(userId: string, email: string) {
+const driveFileId = z.string().regex(/^[A-Za-z0-9_-]{1,256}$/);
+export async function trashItems(userId: string, email: string, input: unknown, source: "drive" | "gmail") {
+  const selection = z.object({ ids: z.array(driveFileId).min(1).max(10) }).strict().safeParse(input);
+  if (!selection.success) throw new GoogleAuthError(400, "INVALID_TRASH_SELECTION", "Select between one and ten items.");
+  const connection = await prisma.googleStorageConnection.findUnique({ where: { userId } });
+  if (!connection || connection.email.toLowerCase() !== email.toLowerCase()) throw new GoogleAuthError(403, "TRASH_PERMISSION_REQUIRED", "Connect this Google account to manage items.");
+
+  const client = oauth();
+  let providerToken: string;
+  try {
+    client.setCredentials({ refresh_token: unseal(connection.refreshCipher, userId) });
+    const { token } = await client.getAccessToken();
+    if (!token) throw unavailable();
+    providerToken = token;
+    const info = await client.getTokenInfo(token);
+    const scope = source === "drive" ? driveWriteScope : gmailWriteScope;
+    if (!info.scopes.includes(scope)) throw new GoogleAuthError(403, "TRASH_PERMISSION_REQUIRED", "Enable Google trash access and try again.");
+  } catch (error) {
+    if (error instanceof GoogleAuthError) throw error;
+    throw unavailable();
+  }
+
+  const headers = { Authorization: `Bearer ${providerToken}`, "Content-Type": "application/json" };
+  const signal = AbortSignal.timeout(12000);
+  const results = await Promise.all([...new Set(selection.data.ids)].map(async id => {
+    if (source === "gmail") {
+      try {
+        const latest = await prisma.googleStorageConnection.findUnique({ where: { userId }, select: { refreshCipher: true } });
+        if (latest?.refreshCipher !== connection.refreshCipher) return { id, status: "skipped" };
+        const url = `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(id)}/trash?fields=id,labelIds`;
+        const result = await fetch(url, { method: "POST", headers, signal, redirect: "error" });
+        if (!result.ok) return { id, status: result.status < 500 && result.status !== 408 ? "skipped" : "unknown" };
+        const body = z.object({ id: z.literal(id), labelIds: z.array(z.string()) }).safeParse(await result.json());
+        return { id, status: body.success && body.data.labelIds.includes("TRASH") ? "trashed" : "unknown" };
+      } catch { return { id, status: "unknown" }; }
+    }
+    const url = `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(id)}`;
+    try {
+      const item = await fetch(`${url}?fields=ownedByMe,trashed,capabilities(canTrash)`, { headers, signal, redirect: "error" });
+      if (!item.ok) return { id, status: "skipped" };
+      const metadata = z.object({ ownedByMe: z.boolean(), trashed: z.boolean(), capabilities: z.object({ canTrash: z.boolean() }) }).parse(await item.json());
+      if (!metadata.ownedByMe) return { id, status: "skipped" };
+      if (metadata.trashed) return { id, status: "trashed" };
+      if (!metadata.capabilities.canTrash) return { id, status: "skipped" };
+      const latest = await prisma.googleStorageConnection.findUnique({ where: { userId }, select: { refreshCipher: true } });
+      if (latest?.refreshCipher !== connection.refreshCipher) return { id, status: "skipped" };
+      const result = await fetch(`${url}?fields=trashed`, { method: "PATCH", headers, body: JSON.stringify({ trashed: true }), signal, redirect: "error" });
+      if (!result.ok) return { id, status: result.status < 500 && result.status !== 408 ? "skipped" : "unknown" };
+      const body = z.object({ trashed: z.literal(true) }).safeParse(await result.json());
+      return { id, status: body.success ? "trashed" : "unknown" };
+    } catch { return { id, status: "unknown" }; }
+  }));
+  return { results };
+}
+export async function readStorage(userId: string, email: string, trash = false, page?: { source: "gmail" | "drive"; cursor: string }) {
   const connection = await prisma.googleStorageConnection.findUnique({ where: { userId } });
   const configured = storageConfigured();
   if (!connection || connection.email.toLowerCase() !== email.toLowerCase()) return { configured, connected: false, email, connectedAt: null, snapshot: null };
@@ -95,10 +159,11 @@ export async function readStorage(userId: string, email: string) {
       const response = await fetch(url, { headers: { Authorization: `Bearer ${access.token}` }, signal, redirect: "error" });
       if (!response.ok) throw unavailable(); return response.json() as Promise<unknown>;
     };
+    const cursor = page ? `&pageToken=${encodeURIComponent(page.cursor)}` : "";
     const [aboutRaw, filesRaw, messagesRaw] = await Promise.all([
       get("https://www.googleapis.com/drive/v3/about?fields=user(emailAddress),storageQuota"),
-      get("https://www.googleapis.com/drive/v3/files?pageSize=100&q=trashed%3Dfalse&orderBy=modifiedTime%20desc&fields=nextPageToken,incompleteSearch,files(id,name,mimeType,size,modifiedTime)"),
-      get("https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=50&includeSpamTrash=false"),
+      page?.source === "gmail" ? {} : get(`https://www.googleapis.com/drive/v3/files?pageSize=100&q=trashed%3D${trash}&orderBy=modifiedTime%20desc&fields=nextPageToken,incompleteSearch,files(id,name,mimeType,size,modifiedTime)${cursor}`),
+      page?.source === "drive" ? {} : get(`https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=50&includeSpamTrash=${trash}${trash ? "&labelIds=TRASH" : ""}${cursor}`),
     ]);
     const about = z.object({ user: z.object({ emailAddress: z.email() }), storageQuota: z.unknown() }).parse(aboutRaw);
     if (about.user.emailAddress.toLowerCase() !== email.toLowerCase()) throw unavailable();
@@ -117,8 +182,8 @@ export async function readStorage(userId: string, email: string) {
     const stillConnected = await prisma.googleStorageConnection.findUnique({ where: { userId } });
     if (!stillConnected || stillConnected.refreshCipher !== connection.refreshCipher) return { configured, connected: false, email, connectedAt: null, snapshot: null };
     return { ...base, snapshot: { fetchedAt: new Date().toISOString(), quota: parseQuota(about.storageQuota),
-      drive: { items: drive.files.map(f => ({ id: f.id, name: f.name, bytes: f.size ?? null, type: f.mimeType, modifiedAt: f.modifiedTime ?? null })), partial: !!drive.nextPageToken || !!drive.incompleteSearch },
-      gmail: { items: gmail, partial: !!messageList.nextPageToken },
+      drive: { items: drive.files.map(f => ({ id: f.id, name: f.name, bytes: f.size ?? null, type: f.mimeType, modifiedAt: f.modifiedTime ?? null })), partial: !!drive.nextPageToken || !!drive.incompleteSearch, nextCursor: drive.nextPageToken ?? null },
+      gmail: { items: gmail, partial: !!messageList.nextPageToken, nextCursor: messageList.nextPageToken ?? null },
     } };
   } catch { return { ...base, snapshot: null, problem: "Google data could not be read. Enable Gmail and Drive APIs, check permissions, or reconnect your account." }; }
 }

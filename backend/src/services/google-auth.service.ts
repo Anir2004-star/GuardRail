@@ -63,9 +63,9 @@ export async function completeGoogleSignIn(input: unknown, request: Pick<Request
       let user = await transaction.user.findUnique({ where: { googleSubject: identity.subject }, select: { id: true } });
       if (data.intent === "signup") {
         if (user || await transaction.user.findUnique({ where: { email: identity.email }, select: { id: true } })) {
-          throw new GoogleAuthError(409, "GOOGLE_ACCOUNT_EXISTS", "Account already exists. Sign in, or link it using its password.");
+          throw new GoogleAuthError(409, "GOOGLE_ACCOUNT_EXISTS", "An account already exists. Use the sign-in page.");
         }
-        if (!identity.authoritativeEmail) throw new GoogleAuthError(409, "GOOGLE_EMAIL_VERIFICATION_REQUIRED", "Register with email and password first, then link your Google account.");
+        if (!identity.authoritativeEmail) throw new GoogleAuthError(409, "GOOGLE_EMAIL_VERIFICATION_REQUIRED", "Register with email and password to verify your email address.");
         user = await transaction.user.create({ data: { googleSubject: identity.subject, email: identity.email, name: identity.name, firstName: identity.firstName, lastName: identity.lastName, emailVerifiedAt: new Date() }, select: { id: true } });
       } else if (data.intent === "link") {
         if (!verified || (user && user.id !== verified.id)) throw invalidGoogle();
@@ -74,11 +74,28 @@ export async function completeGoogleSignIn(input: unknown, request: Pick<Request
         // Check the verified snapshot under the lock; keep bcrypt outside the transaction.
         if (!current || current.email !== identity.email || current.passwordHash !== verified.passwordHash || (current.googleSubject && current.googleSubject !== identity.subject)) throw invalidGoogle();
         user = await transaction.user.update({ where: { id: current.id }, data: { googleSubject: identity.subject, ...(identity.authoritativeEmail ? { emailVerifiedAt: new Date(), emailVerificationExempt: false } : {}) }, select: { id: true } });
-      } else if (!user) {
-        // Login never creates an account or silently links a matching email.
-        throw new GoogleAuthError(409, "GOOGLE_NOT_REGISTERED", "Sign up with Google first, or link your existing account using its password.");
+      } else if (!user && identity.authoritativeEmail && identity.email.endsWith("@gmail.com")) {
+        // An older account can also prove ownership through its saved Google connection.
+        const owner = await transaction.user.findUnique({ where: { email: identity.email }, select: { id: true } });
+        if (owner) {
+          await transaction.$queryRaw`SELECT "id" FROM "users" WHERE "id" = ${owner.id}::uuid FOR UPDATE`;
+          const current = await transaction.user.findUnique({ where: { id: owner.id }, select: {
+            email: true, emailVerifiedAt: true, emailVerificationExempt: true, googleSubject: true,
+            googleStorage: { select: { email: true, subject: true } },
+          } });
+          if (current?.email === identity.email && (!current.googleSubject || current.googleSubject === identity.subject)) {
+            const matchesConnection = current.googleStorage?.email === identity.email && current.googleStorage.subject === identity.subject;
+            const verifiedLegacyConnection = current.emailVerificationExempt && matchesConnection;
+            if ((current.emailVerifiedAt || verifiedLegacyConnection) && (!current.googleStorage || matchesConnection)) {
+              user = await transaction.user.update({ where: { id: owner.id }, data: {
+                googleSubject: identity.subject,
+                ...(!current.emailVerifiedAt && { emailVerifiedAt: new Date(), emailVerificationExempt: false }),
+              }, select: { id: true } });
+            }
+          }
+        }
       }
-      if (!user) throw invalidGoogle();
+      if (!user) throw new GoogleAuthError(409, "GOOGLE_NOT_REGISTERED", "Use the verified Gmail address on your account, or sign in with your password.");
       await transaction.$queryRaw`SELECT "id" FROM "users" WHERE "id" = ${user.id}::uuid FOR UPDATE`;
       const account = await transaction.user.findUnique({ where: { id: user.id }, select: { ...safeUserFields, emailVerifiedAt: true, emailVerificationExempt: true } });
       if (!account) throw invalidGoogle();
@@ -90,7 +107,7 @@ export async function completeGoogleSignIn(input: unknown, request: Pick<Request
     }, { maxWait: 5000, timeout: 10000 });
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
-      throw new GoogleAuthError(409, "GOOGLE_ACCOUNT_EXISTS", "Account already exists. Sign in, or link it using its password.");
+      throw new GoogleAuthError(409, "GOOGLE_ACCOUNT_EXISTS", "An account already exists. Use the sign-in page.");
     }
     throw error;
   }

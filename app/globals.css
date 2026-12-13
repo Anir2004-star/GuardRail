@@ -1035,3 +1035,9 @@ input, select { accent-color: var(--plum); }
 .real-quota-progress { width: 100%; height: 12px; accent-color: #632b71; }
 .real-device-list { display: grid; gap: 12px; }
 .real-device-list a { display: grid; gap: 6px; border: 1px solid var(--border, #e5ded9); padding: 18px; border-radius: 12px; overflow-wrap: anywhere; }
+.cleanup-review-content h3 { margin: 24px 0 8px; }
+.cleanup-review-content details { padding: 10px 14px; margin: 8px 0; border: 1px solid var(--border); border-radius: 8px; }
+.cleanup-review-content summary { cursor: pointer; font-weight: 600; overflow-wrap: anywhere; }
+.cleanup-review-content li { margin: 6px 0; overflow-wrap: anywhere; }
+.drive-selection-row { display: inline-flex; align-items: baseline; gap: 8px; cursor: pointer; }
+.google-drive-item-link { margin: 4px 8px; }

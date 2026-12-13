@@ -64,8 +64,9 @@ Do not claim public launch readiness from local OAuth tests.
   scan, duplicate detector, whole-account large-file search or cleanup analysis.
 - Gmail metadata scope cannot use Gmail search `q`. The implementation does not
   request bodies, snippets, attachments, file contents or write/delete scopes.
-- Large-item review filters only the retrieved records at 10 MiB. It makes no
-  claim that large or old content is safe to delete. Organization, execution,
+- Cleanup Review considers the retrieved records regardless of size. It flags
+  possible Drive copies and newsletter subject matches for review, and previews
+  Drive folders and Gmail labels. Organization, execution,
   protection, restore, AI generation and notification/activity feeds are explicitly
   unavailable rather than simulated. Device folder scans remain usable separately.
 - Provider metadata remains in component memory, not local/session storage or a
@@ -73,6 +74,17 @@ Do not claim public launch readiness from local OAuth tests.
   delayed quota values. Network/provider failures show unavailable data.
 
 ## Security and API
+
+Add `https://www.googleapis.com/auth/drive` and
+`https://www.googleapis.com/auth/gmail.modify` in Google Auth Platform → Data Access
+to support the Trash actions. These scopes allow Google content changes. When an
+authorized user confirms a Trash action, GuardRail moves that selection in batches.
+For Drive items it checks ownership and Google’s `canTrash` permission. If the
+connection lacks write access, the confirmed action opens Google consent. Return
+to Cleanup Review and submit your selection after granting access. The **Trash**
+panel reads each provider’s Trash. **Load more** in Cleanup Review and Trash
+continues through each provider’s results when another page is available. Restore and permanent
+deletion use Google’s own interfaces.
 
 `POST /api/v1/google-storage/start`: authenticated Bearer + configured Origin;
 empty JSON body. Generates PKCE, nonce and five-minute random state. A same-site

@@ -30,7 +30,7 @@ function AccountAssistant() {
       else {
         const snapshot = cloud.data.snapshot;
         const items = [...(scope === "all" || scope === "gmail" ? snapshot.gmail.items : []), ...(scope === "all" || scope === "drive" ? snapshot.drive.items : [])];
-        const matches = /large|big|size|storage/i.test(prompt) ? items.filter(item => item.bytes !== null && item.bytes >= 10 * 1024 ** 2) : items;
+        const matches = items;
         summary.push(`${matches.length} matching records in the retrieved metadata for ${session.user.email}. Coverage is limited to up to 50 Gmail messages and 100 Drive items, not the whole account.`);
         summary.push(...matches.slice().sort((a, b) => (b.bytes || 0) - (a.bytes || 0)).slice(0, 5).map(item => `${item.name} — ${item.bytes === null ? "size unavailable" : `${(item.bytes / 1024 ** 2).toFixed(1)} MiB`}`));
       }
