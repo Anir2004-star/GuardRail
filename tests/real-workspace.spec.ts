@@ -37,15 +37,11 @@ test('account pages discard legacy sample data and display only owner/provider r
   const copyRow = page.getByRole('listitem').filter({ has: page.getByRole('checkbox', { name: 'Tiny file (2).pdf (File)', exact: true }) });
   await expect(copyRow.getByRole('link', { name: 'Open in Google Drive' })).toHaveAttribute('href', 'https://drive.google.com/file/d/copy1/view');
   await page.getByRole('checkbox', { name: 'Tiny file (2).pdf (File)' }).check();
-  await expect(page.getByRole('button', { name: 'Delete selected (1)' })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Move to Drive Trash (1)' })).toBeEnabled();
   await page.getByRole('checkbox', { name: 'Old folder (Folder)' }).check();
-  await page.getByRole('button', { name: 'Delete selected (2)' }).click();
-  const confirmation = page.getByRole('dialog');
-  await expect(confirmation).toContainText('folder’s contents will also be affected');
-  await confirmation.getByRole('button', { name: 'Cancel' }).click();
+  await expect(page.getByText('The selected folder’s contents will also move to Trash.')).toBeVisible();
   expect(submitted).toEqual([]);
-  await page.getByRole('button', { name: 'Delete selected (2)' }).click();
-  await confirmation.getByRole('button', { name: 'Confirm move to Trash' }).click();
+  await page.getByRole('button', { name: 'Move to Drive Trash (2)' }).click();
   await expect(page.getByText('2 items moved to Drive Trash or already there.')).toBeVisible();
   expect(submitted).toEqual(['copy1', 'folder1']);
   const nextFiles = Array.from({ length: 11 }, (_, index) => ({ id: `additional${index}`, name: `Additional file ${index}.pdf`, bytes: index + 1, type: 'application/pdf', modifiedAt: null }));
@@ -66,8 +62,7 @@ test('account pages discard legacy sample data and display only owner/provider r
   });
   await page.getByRole('button', { name: 'Load more Drive items' }).click();
   for (const file of nextFiles) await page.getByRole('checkbox', { name: `${file.name} (File)`, exact: true }).check();
-  await page.getByRole('button', { name: 'Delete selected (11)' }).click();
-  await page.getByRole('dialog').getByRole('button', { name: 'Confirm move to Trash' }).click();
+  await page.getByRole('button', { name: 'Move to Drive Trash (11)' }).click();
   await expect(page.getByText('11 items moved to Drive Trash or already there.')).toBeVisible();
   expect(batchSizes).toEqual([10, 1]);
   let gmailSubmitted: string[] = [];
@@ -86,12 +81,40 @@ test('account pages discard legacy sample data and display only owner/provider r
   });
   await page.getByRole('checkbox', { name: 'Real provider subject', exact: true }).check();
   await page.getByRole('button', { name: 'Move Gmail selection to Trash (1)' }).click();
-  await page.getByRole('dialog').getByRole('button', { name: 'Confirm move to Gmail Trash' }).click();
   await expect(page.getByText('1 moved to Gmail Trash.')).toBeVisible();
   expect(gmailSubmitted).toEqual(['email1']);
   await page.getByText('Trash', { exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Gmail Trash', exact: true })).toBeVisible();
-  await expect(page.getByText('Real provider subject', { exact: true })).toBeVisible();
+  const mailTrash = page.getByRole('region', { name: 'Gmail Trash' });
+  const trashMessage = mailTrash.getByRole('checkbox', { name: 'Real provider subject', exact: true });
+  const deleteButton = mailTrash.getByRole('button', { name: 'Delete permanently' });
+  await expect(trashMessage).toBeVisible();
+  await expect(deleteButton).toBeDisabled();
+  let deletedIds: string[] = [];
+  let deletionAllowed = false;
+  await context.route('**/api/v1/google-storage/gmail/trash/delete', async route => {
+    if (route.request().method() === 'OPTIONS') { await route.fulfill({ status: 204, headers }); return; }
+    if (!deletionAllowed) {
+      await route.fulfill({ status: 403, headers, json: { error: { code: 'TRASH_PERMISSION_REQUIRED' } } });
+      return;
+    }
+    deletedIds = route.request().postDataJSON().ids;
+    await route.fulfill({ headers, json: { results: deletedIds.map(id => ({ id, status: 'deleted' })) } });
+  });
+  await trashMessage.check();
+  page.once('dialog', dialog => dialog.dismiss());
+  await deleteButton.click();
+  expect(deletedIds).toEqual([]);
+  page.once('dialog', dialog => dialog.accept());
+  await deleteButton.click();
+  await expect(mailTrash.getByRole('button', { name: 'Grant Gmail deletion permission' })).toBeVisible();
+  await expect(trashMessage).toBeVisible();
+  deletionAllowed = true;
+  page.once('dialog', dialog => dialog.accept());
+  await deleteButton.click();
+  await expect(trashMessage).toHaveCount(0);
+  await expect(mailTrash.getByRole('status')).toHaveCount(0);
+  expect(deletedIds).toEqual(['email1']);
   await page.goto('/app/assistant');
   await expect(page.getByRole('heading', { name: 'AI Assistant', exact: true })).toBeVisible();
   await page.getByRole('combobox', { name: 'Assistant scope' }).selectOption('devices');

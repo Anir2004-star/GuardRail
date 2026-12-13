@@ -62,8 +62,8 @@ Do not claim public launch readiness from local OAuth tests.
   non-trashed Drive items** (name, type, size if supplied, modified timestamp).
   More pages/incomplete search are labeled partial. This is not a mailbox-wide
   scan, duplicate detector, whole-account large-file search or cleanup analysis.
-- Gmail metadata scope cannot use Gmail search `q`. The implementation does not
-  request bodies, snippets, attachments, file contents or write/delete scopes.
+- Gmail metadata scope cannot use Gmail search `q`. Metadata reads request only
+  the fields the workspace shows. Write scopes are requested through Trash actions.
 - Cleanup Review considers the retrieved records regardless of size. It flags
   possible Drive copies and newsletter subject matches for review, and previews
   Drive folders and Gmail labels. Organization, execution,
@@ -78,23 +78,36 @@ Do not claim public launch readiness from local OAuth tests.
 Add `https://www.googleapis.com/auth/drive` and
 `https://www.googleapis.com/auth/gmail.modify` in Google Auth Platform → Data Access
 to support the Trash actions. These scopes allow Google content changes. When an
-authorized user confirms a Trash action, GuardRail moves that selection in batches.
+authorized user clicks Move to Trash, GuardRail moves that selection in batches.
 For Drive items it checks ownership and Google’s `canTrash` permission. If the
-connection lacks write access, the confirmed action opens Google consent. Return
-to Cleanup Review and submit your selection after granting access. The **Trash**
+connection lacks write access, the user can choose to review Google permissions.
+Return to Cleanup Review and submit your selection after granting access. The **Trash**
 panel reads each provider’s Trash. **Load more** in Cleanup Review and Trash
-continues through each provider’s results when another page is available. Restore and permanent
-deletion use Google’s own interfaces.
+continues through each provider’s results when another page is available.
+
+In Trash, select the Gmail messages or Drive items and confirm **Delete permanently**.
+Gmail requires the additional scope `https://mail.google.com/`. Add it in
+Google Auth Platform → Data Access for the GuardRail project. Drive uses the existing
+`drive` scope. If a scope is missing, the user can grant it from the Trash section.
+The callback checks that the saved authorization can obtain the requested scope and
+returns to Cleanup Review. Select the items again after consent. The app never
+replays a deletion after authorization.
+
+`POST /api/v1/google-storage/:source/trash/delete` takes selected IDs for Gmail or
+Drive. It verifies that each item is in Trash before deleting it from Google. Drive
+also requires ownership and `canDelete`. Deleting a Drive folder also deletes the
+descendants the user owns. Restore remains available through Google.
 
 `POST /api/v1/google-storage/start`: authenticated Bearer + configured Origin;
-empty JSON body. Generates PKCE, nonce and five-minute random state. A same-site
+accepts optional Trash permission flags in the JSON body. Generates PKCE, nonce and
+five-minute random state. A same-site
 HttpOnly callback cookie binds the request to the browser; DB state binds it to
 the verified owner. Callback claim is single use and final save is serialized
 against disconnect with an owner lock. Late callbacks cannot undo disconnect.
 
 `GET /api/v1/google-storage/callback`: verifies cookie/state, code exchange,
 signature/audience/nonce and exact verified registered identity. Fixed frontend
-redirects contain only connected/failed/wrong-account outcomes. No callback query
+redirects contain only fixed connection or consent outcomes. No callback query
 string enters application access logs (also case-insensitive/trailing-slash routes).
 Configure upstream proxy logs to redact OAuth callback queries in production too.
 

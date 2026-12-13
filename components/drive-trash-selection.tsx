@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { moveDriveItemsToTrash, requestTrashPermission, TrashPermissionRequired, type GoogleStorage } from "@/lib/google-storage-api";
 import { GoogleDriveItemLink } from "./google-drive-item-link";
 
@@ -14,15 +14,15 @@ export function DriveTrashSelection({ items, refresh, children }: { items: Drive
   const [removed, setRemoved] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
-  const dialog = useRef<HTMLDialogElement>(null);
+  const [permission, setPermission] = useState<TrashPermissionRequired | null>(null);
   const visible = items.filter(item => !removed.includes(item.id));
   const chosen = visible.filter(item => selected.includes(item.id));
   const includesFolder = chosen.some(item => item.type === folderType);
 
-  async function confirm() {
+  async function moveSelection() {
     if (busy || !chosen.length) return;
-    dialog.current?.close();
     setBusy(true);
+    setPermission(null);
     setMessage("");
     try {
       const results = await moveDriveItemsToTrash(chosen.map(item => item.id));
@@ -41,8 +41,8 @@ export function DriveTrashSelection({ items, refresh, children }: { items: Drive
       refresh();
     } catch (error) {
       if (error instanceof TrashPermissionRequired) {
-        const result = await requestTrashPermission(error);
-        setMessage(result.message || "Opening Google consent…");
+        setPermission(error);
+        setMessage("Your Google connection needs Drive write access to move these items to Trash.");
       } else {
         setMessage(error instanceof Error && !(error instanceof TypeError || error instanceof SyntaxError || error instanceof DOMException) ? error.message : "Check Drive Trash and refresh before trying again.");
       }
@@ -59,14 +59,13 @@ export function DriveTrashSelection({ items, refresh, children }: { items: Drive
 
   return <>
     <p>Select Drive files or folders below. Moving a folder to Trash also affects its contents.</p>
-    <button type="button" className="button small" disabled={busy || chosen.length === 0} onClick={() => dialog.current?.showModal()}>Delete selected ({chosen.length})</button>
+    <button type="button" className="button small" disabled={busy || chosen.length === 0} onClick={() => void moveSelection()}>Move to Drive Trash ({chosen.length})</button>
+    {includesFolder && <p role="status">The selected folder’s contents will also move to Trash.</p>}
     {message && <p role="status">{message}</p>}
+    {permission && <button type="button" className="secondary" onClick={async () => {
+      const result = await requestTrashPermission(permission);
+      if (!result.ok) setMessage(result.message || "Could not open Google consent.");
+    }}>Review Google permissions</button>}
     {children(visible, row)}
-    <dialog className="item-dialog" ref={dialog} aria-labelledby="drive-trash-title">
-      <h3 id="drive-trash-title">Move selected items to Drive Trash?</h3>
-      <ul>{chosen.map(item => <li key={item.id}>{item.name}</li>)}</ul>
-      {includesFolder && <p>Any selected folder’s contents will also be affected, including items outside this list.</p>}
-      <div className="inline-links"><button type="button" className="secondary" onClick={() => dialog.current?.close()} autoFocus>Cancel</button><button type="button" className="button small" onClick={() => void confirm()}>Confirm move to Trash</button></div>
-    </dialog>
   </>;
 }

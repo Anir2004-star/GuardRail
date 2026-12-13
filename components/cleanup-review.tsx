@@ -1,5 +1,5 @@
 import { moveItemsToTrash, requestTrashPermission, TrashPermissionRequired, type GoogleStorage } from "@/lib/google-storage-api";
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { DriveTrashSelection } from "./drive-trash-selection";
 import { GoogleTrash } from "./google-trash";
 import { useGooglePages } from "./use-google-pages";
@@ -57,7 +57,7 @@ export function CleanupReview({ snapshot, refresh }: { snapshot: Snapshot; refre
   const [trashedMail, setTrashedMail] = useState<Set<string>>(() => new Set());
   const [busy, setBusy] = useState(false);
   const [mailMessage, setMailMessage] = useState("");
-  const mailDialog = useRef<HTMLDialogElement>(null);
+  const [mailPermission, setMailPermission] = useState<TrashPermissionRequired | null>(null);
   function toggleMail(id: string) {
     setSelectedMail(previous => {
       const next = new Set(previous);
@@ -69,10 +69,10 @@ export function CleanupReview({ snapshot, refresh }: { snapshot: Snapshot; refre
   const mail = loaded.gmail.items.filter(item => !trashedMail.has(item.id));
   const chosenMail = mail.filter(item => selectedMail.has(item.id));
   const selectedMailCount = chosenMail.length;
-  async function confirmMailTrash() {
+  async function moveMailSelection() {
     if (busy || !chosenMail.length) return;
-    mailDialog.current?.close();
     setBusy(true);
+    setMailPermission(null);
     setMailMessage("");
     try {
       const results = await moveItemsToTrash(chosenMail.map(item => item.id), "gmail");
@@ -85,8 +85,8 @@ export function CleanupReview({ snapshot, refresh }: { snapshot: Snapshot; refre
       refresh();
     } catch (error) {
       if (error instanceof TrashPermissionRequired) {
-        const result = await requestTrashPermission(error);
-        setMailMessage(result.message || "Opening Google consent…");
+        setMailPermission(error);
+        setMailMessage("Your Google connection needs Gmail write access to move these messages to Trash.");
       } else {
         setMailMessage("Check Gmail Trash and refresh before trying again.");
       }
@@ -103,15 +103,14 @@ export function CleanupReview({ snapshot, refresh }: { snapshot: Snapshot; refre
     <p>Recommendations use the retrieved Gmail subjects and Drive file metadata. Every retrieved item is considered regardless of size.</p>
     <GoogleTrash />
     <div className="inline-links">
-      <button className="button small" type="button" disabled={busy || !selectedMailCount} onClick={() => mailDialog.current?.showModal()}>Move Gmail selection to Trash ({selectedMailCount})</button>
+      <button className="button small" type="button" disabled={busy || !selectedMailCount} onClick={() => void moveMailSelection()}>Move Gmail selection to Trash ({selectedMailCount})</button>
       {selectedMailCount > 0 && <button className="secondary" type="button" disabled={busy} onClick={() => setSelectedMail(new Set())}>Clear Gmail selection</button>}
     </div>
     {mailMessage && <p role="status">{mailMessage}</p>}
-    <dialog className="item-dialog" ref={mailDialog} aria-labelledby="gmail-trash-title">
-      <h3 id="gmail-trash-title">Move selected messages to Gmail Trash?</h3>
-      <ul>{chosenMail.map(item => <li key={item.id}>{item.name}</li>)}</ul>
-      <div className="inline-links"><button type="button" className="secondary" autoFocus onClick={() => mailDialog.current?.close()}>Cancel</button><button className="button small" type="button" onClick={() => void confirmMailTrash()}>Confirm move to Gmail Trash</button></div>
-    </dialog>
+    {mailPermission && <button type="button" className="secondary" onClick={async () => {
+      const result = await requestTrashPermission(mailPermission);
+      if (!result.ok) setMailMessage(result.message || "Could not open Google consent.");
+    }}>Review Google permissions</button>}
     <div className="inline-links">
       {loaded.gmail.nextCursor && <button className="secondary" type="button" disabled={pages.busy} onClick={() => void pages.loadMore("gmail")}>Load more Gmail messages</button>}
       {loaded.drive.nextCursor && <button className="secondary" type="button" disabled={pages.busy} onClick={() => void pages.loadMore("drive")}>Load more Drive items</button>}

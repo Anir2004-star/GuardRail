@@ -29,7 +29,7 @@ app.use(cors({
 app.use(express.json({ limit: "100kb" }));
 app.use(morgan(env.NODE_ENV === "production" ? "combined" : "dev", {
   // OAuth callback query strings contain one-use credentials and must never enter logs.
-  skip: (request) => /^\/api\/v1\/google-storage\/callback\/?$/i.test(request.path),
+  skip: (request) => /^\/api\/v1\/google-storage\/callback\/?$/i.test(request.originalUrl.split("?", 1)[0] ?? ""),
 }));
 
 app.use("/health", healthRouter);

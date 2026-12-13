@@ -19,9 +19,15 @@ googleStorageRouter.get("/callback", limit, async (req, res) => {
   const cookie = cookies.length === 1 ? cookies[0]!.slice(storageCookie.length + 1) : undefined;
   res.clearCookie(storageCookie, cookieOptions);
   let outcome = "failed";
-  try { await completeStorage(req.query, cookie); outcome = "connected"; }
-  catch (error) { if (error instanceof GoogleAuthError && error.code === "GOOGLE_ACCOUNT_MISMATCH") outcome = "wrong-account"; }
-  res.set("Referrer-Policy", "no-referrer").redirect(303, `${env.FRONTEND_ORIGIN}/app/connections?google=${outcome}`);
+  let page = "connections";
+  try {
+    const result = await completeStorage(req.query, cookie);
+    outcome = result.outcome;
+    if (result.upgrade) page = "cleanup";
+  } catch {
+    // Invalid or expired browser state uses the generic connection error.
+  }
+  res.set("Referrer-Policy", "no-referrer").redirect(303, `${env.FRONTEND_ORIGIN}/app/${page}?google=${outcome}`);
 });
 googleStorageRouter.use(limit, requireAuth);
 googleStorageRouter.use((req, _res, next) => {
@@ -45,9 +51,9 @@ googleStorageRouter.get("/page/:list/:source", async (req, res) => {
   }));
 });
 googleStorageRouter.post("/start", requireAuthOrigin, async (req, res) => {
-  const input = z.object({ driveTrash: z.literal(true).optional(), gmailTrash: z.literal(true).optional() }).strict().safeParse(req.body);
+  const input = z.object({ driveTrash: z.literal(true).optional(), gmailTrash: z.literal(true).optional(), gmailDelete: z.literal(true).optional() }).strict().safeParse(req.body);
   if (!input.success) throw new GoogleAuthError(400, "INVALID_REQUEST", "Invalid Google connection request.");
-  const result = await beginStorage(res.locals.authUser.id, res.locals.authUser.email, input.data.driveTrash, input.data.gmailTrash);
+  const result = await beginStorage(res.locals.authUser.id, res.locals.authUser.email, input.data);
   res.cookie(storageCookie, result.state, { ...cookieOptions, maxAge: 300000 });
   res.json({ url: result.url });
 });
@@ -56,6 +62,11 @@ googleStorageRouter.post("/drive/trash", requireAuthOrigin, async (req, res) => 
 });
 googleStorageRouter.post("/gmail/trash", requireAuthOrigin, async (req, res) => {
   res.json(await trashItems(res.locals.authUser.id, res.locals.authUser.email, req.body, "gmail"));
+});
+googleStorageRouter.post("/:source/trash/delete", requireAuthOrigin, async (req, res) => {
+  const source = z.enum(["drive", "gmail"]).safeParse(req.params.source);
+  if (!source.success) throw new GoogleAuthError(400, "INVALID_REQUEST", "Choose Gmail or Drive Trash.");
+  res.json(await trashItems(res.locals.authUser.id, res.locals.authUser.email, req.body, source.data, true));
 });
 googleStorageRouter.delete("/", requireAuthOrigin, async (_req, res) => {
   await disconnectStorage(res.locals.authUser.id);

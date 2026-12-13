@@ -19,7 +19,7 @@ export function getGooglePage(list: "active" | "trash", source: "gmail" | "drive
     .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
   return authenticatedGet(`/api/v1/google-storage/page/${list}/${source}`, googleStorageSchema, { googlePageCursor: encoded });
 }
-export async function changeGoogleStorage(action: "connect" | "disconnect", driveTrash = false, gmailTrash = false): Promise<{ ok: boolean; message?: string }> {
+export async function changeGoogleStorage(action: "connect" | "disconnect", driveTrash = false, gmailTrash = false, gmailDelete = false): Promise<{ ok: boolean; message?: string }> {
   const original = useAuthSession.getState().session?.user.id;
   await restoreOrRenewSession();
   const session = useAuthSession.getState().session;
@@ -29,7 +29,7 @@ export async function changeGoogleStorage(action: "connect" | "disconnect", driv
     const response = await fetch(`${url}/api/v1/google-storage${action === "connect" ? "/start" : ""}`, {
       method: action === "connect" ? "POST" : "DELETE", credentials: "include", redirect: "error", cache: "no-store",
       headers: { Authorization: `Bearer ${session.accessToken}`, "Content-Type": "application/json" },
-      ...(action === "connect" ? { body: JSON.stringify({ ...(driveTrash && { driveTrash: true }), ...(gmailTrash && { gmailTrash: true }) }) } : {}), signal: AbortSignal.timeout(15000),
+      ...(action === "connect" ? { body: JSON.stringify({ ...(driveTrash && { driveTrash: true }), ...(gmailTrash && { gmailTrash: true }), ...(gmailDelete && { gmailDelete: true }) }) } : {}), signal: AbortSignal.timeout(15000),
     });
     if (useAuthSession.getState().session?.accessToken !== session.accessToken) return { ok: false, message: "Your session changed. Try again." };
     if (action === "disconnect" && response.status === 204) return { ok: true };
@@ -42,28 +42,35 @@ export async function changeGoogleStorage(action: "connect" | "disconnect", driv
   } catch { return { ok: false, message: "Could not reach the Google connection service. Try again." }; }
 }
 
-const trashResponse = z.object({ results: z.array(z.object({ id: z.string(), status: z.enum(["trashed", "skipped", "unknown"]) })) });
+const trashResponse = z.object({ results: z.array(z.object({ id: z.string(), status: z.enum(["trashed", "deleted", "skipped", "unknown"]) })) });
 export class TrashPermissionRequired extends Error {
   constructor(public readonly owner: string) { super("Google needs permission to move these items to Trash."); }
 }
-export async function requestTrashPermission(error: TrashPermissionRequired) {
+export async function requestTrashPermission(error: TrashPermissionRequired, permanentSource?: "drive" | "gmail") {
   if (useAuthSession.getState().session?.user.id !== error.owner) return { ok: false, message: "Your session changed. Try again." };
+  if (permanentSource) return changeGoogleStorage("connect", permanentSource === "drive", false, permanentSource === "gmail");
   return changeGoogleStorage("connect", true, true);
 }
 export async function moveDriveItemsToTrash(ids: string[]) {
   return moveItemsToTrash(ids, "drive");
 }
 export async function moveItemsToTrash(ids: string[], source: "drive" | "gmail") {
+  return updateTrashItems(ids, source, false);
+}
+export async function deleteItemsFromTrash(ids: string[], source: "drive" | "gmail") {
+  return updateTrashItems(ids, source, true);
+}
+async function updateTrashItems(ids: string[], source: "drive" | "gmail", permanent: boolean) {
   const owner = useAuthSession.getState().session?.user.id;
-  if (!owner) throw new Error("Sign in again before moving items.");
-  const results: Array<{ id: string; status: "trashed" | "skipped" | "unknown" | "notSent" }> = [];
+  if (!owner) throw new Error("Sign in again to update Trash.");
+  const results: Array<{ id: string; status: "trashed" | "deleted" | "skipped" | "unknown" | "notSent" }> = [];
   const remaining = [...new Set(ids)];
   while (remaining.length > 0) {
     const batch = remaining.splice(0, 10);
     try {
       await restoreOrRenewSession();
       if (useAuthSession.getState().session?.user.id !== owner) throw new Error("Your session changed.");
-      results.push(...await moveTrashBatch(batch, source));
+      results.push(...await updateTrashBatch(batch, source, permanent));
     } catch (error) {
       if (!results.length) throw error;
       results.push(...batch.map(id => ({ id, status: "unknown" as const })), ...remaining.map(id => ({ id, status: "notSent" as const })));
@@ -72,11 +79,11 @@ export async function moveItemsToTrash(ids: string[], source: "drive" | "gmail")
   }
   return results;
 }
-async function moveTrashBatch(ids: string[], source: "drive" | "gmail") {
+async function updateTrashBatch(ids: string[], source: "drive" | "gmail", permanent: boolean) {
   const session = useAuthSession.getState().session;
-  if (!session || session.expiresAt <= Date.now()) throw new Error("Your session expired. Sign in again before moving items.");
+  if (!session || session.expiresAt <= Date.now()) throw new Error("Your session expired. Sign in again to update Trash.");
   const api = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000").replace(/\/$/, "");
-  const response = await fetch(`${api}/api/v1/google-storage/${source}/trash`, {
+  const response = await fetch(`${api}/api/v1/google-storage/${source}/trash${permanent ? "/delete" : ""}`, {
     method: "POST", credentials: "omit", cache: "no-store", redirect: "error",
     headers: { Authorization: `Bearer ${session.accessToken}`, "Content-Type": "application/json" },
     body: JSON.stringify({ ids }), signal: AbortSignal.timeout(25000),

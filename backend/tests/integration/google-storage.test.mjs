@@ -18,6 +18,11 @@ const { createAccessToken } = await import('../../dist/auth/access-tokens.js');
 const { STORAGE_SCOPES } = await import('../../dist/services/google-storage-policy.js');
 let owner, other, token, otherToken, server, base, nonce, wrongEmail = false, block = null, entered = null, tokenBlock = null, tokenEntered = null;
 const refresh = 'isolated-private-provider-refresh-token';
+const gmailDelete = 'https://mail.google.com/';
+const driveWrite = 'https://www.googleapis.com/auth/drive';
+let exchangeScopes = STORAGE_SCOPES;
+let refreshScopes = STORAGE_SCOPES;
+const providerDeletes = [];
 const realFetch = globalThis.fetch;
 before(async () => {
   const create = () => registerVerifiedUser({ firstName: 'Cloud', lastName: 'Owner', email: `cloud-${randomUUID()}@example.invalid`, password: 'Cloud test!12345' });
@@ -25,13 +30,25 @@ before(async () => {
   token = (await createAccessToken(owner.id)).accessToken; otherToken = (await createAccessToken(other.id)).accessToken;
   mock.method(OAuth2Client.prototype, 'getToken', async () => {
     if (tokenBlock) { tokenEntered(); await tokenBlock; }
-    return { tokens: { id_token: 'test-id', refresh_token: refresh, scope: STORAGE_SCOPES.join(' ') } };
+    return { tokens: { id_token: 'test-id', refresh_token: refresh, scope: exchangeScopes.join(' ') } };
   });
   mock.method(OAuth2Client.prototype, 'verifyIdToken', async () => ({ getPayload: () => ({ sub: 'test-google-owner', email_verified: true, email: wrongEmail ? other.email : owner.email, nonce }) }));
   mock.method(OAuth2Client.prototype, 'getAccessToken', async () => ({ token: 'isolated-provider-access-token' }));
+  mock.method(OAuth2Client.prototype, 'getTokenInfo', async () => ({ scopes: refreshScopes }));
   mock.method(globalThis, 'fetch', async (url, options) => {
     if (!String(url).startsWith('https://')) return realFetch(url, options);
     assert.equal(options.headers.Authorization, 'Bearer isolated-provider-access-token');
+    const target = new URL(url);
+    if (options.method === 'DELETE') {
+      providerDeletes.push(target.pathname.split('/').at(-1));
+      return new Response(null, { status: 204 });
+    }
+    if (target.searchParams.get('format') === 'minimal') {
+      return Response.json({ labelIds: [target.pathname.endsWith('/trashMail') ? 'TRASH' : 'INBOX'] });
+    }
+    if (target.searchParams.get('fields') === 'ownedByMe,trashed,capabilities(canDelete)') {
+      return Response.json({ ownedByMe: !target.pathname.endsWith('/otherDrive'), trashed: !target.pathname.endsWith('/activeDrive'), capabilities: { canDelete: true } });
+    }
     if (String(url).includes('/about?')) {
       if (block) { entered?.(); await block; }
       return Response.json({ user: { emailAddress: owner.email }, storageQuota: { usage: '2048', usageInDrive: '1024', limit: '4096' } });
@@ -46,14 +63,14 @@ before(async () => {
 after(async () => { mock.restoreAll(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); await disconnectDatabase(); });
 const headers = bearer => ({ Authorization: `Bearer ${bearer}`, Origin: process.env.FRONTEND_ORIGIN || 'http://localhost:3000', 'Content-Type': 'application/json' });
 const read = bearer => realFetch(`${base}/api/v1/google-storage`, { headers: headers(bearer) });
-async function start() {
-  const response = await realFetch(`${base}/api/v1/google-storage/start`, { method: 'POST', headers: headers(token), body: '{}' });
+async function start(permissions = {}) {
+  const response = await realFetch(`${base}/api/v1/google-storage/start`, { method: 'POST', headers: headers(token), body: JSON.stringify(permissions) });
   assert.equal(response.status, 200);
   const { url } = await response.json(); const parsed = new URL(url); nonce = parsed.searchParams.get('nonce');
   assert.equal(parsed.origin, 'https://accounts.google.com'); assert.equal(parsed.searchParams.get('login_hint'), owner.email);
   assert.equal(parsed.searchParams.get('code_challenge_method'), 'S256');
   assert.ok(!url.includes('client_secret'));
-  return { state: parsed.searchParams.get('state'), cookie: response.headers.get('set-cookie').split(';')[0] };
+  return { state: parsed.searchParams.get('state'), cookie: response.headers.get('set-cookie').split(';')[0], params: parsed.searchParams };
 }
 const callback = (attempt, cookie = attempt.cookie) => realFetch(`${base}/api/v1/google-storage/callback?state=${attempt.state}&code=test-code`, { headers: cookie ? { Cookie: cookie } : {}, redirect: 'manual' });
 test('Google metadata requires authenticated owner and separate consent; no invented connection', async () => {
@@ -82,6 +99,37 @@ test('real provider metadata and quota are scoped to owner and private credentia
   assert.equal((await (await read(otherToken)).json()).connected, false);
   await realFetch(`${base}/api/v1/google-storage`, { method: 'DELETE', headers: headers(otherToken) });
   assert.equal(await prisma.googleStorageConnection.count({ where: { userId: owner.id } }), 1);
+});
+test('Trash consent must grant full Gmail access on the saved authorization before reporting success', async () => {
+  const requestPermission = () => start({ gmailDelete: true });
+  const previous = await prisma.googleStorageConnection.findUniqueOrThrow({ where: { userId: owner.id } });
+  const declined = await requestPermission();
+  assert.ok(declined.params.get('scope').split(' ').includes(gmailDelete));
+  assert.equal(declined.params.get('include_granted_scopes'), 'true');
+  assert.match((await callback(declined)).headers.get('location'), /\/app\/cleanup\?google=permission-missing$/);
+  exchangeScopes = [...STORAGE_SCOPES, gmailDelete];
+  assert.match((await callback(await requestPermission())).headers.get('location'), /google=permission-not-saved$/);
+  assert.equal((await prisma.googleStorageConnection.findUniqueOrThrow({ where: { userId: owner.id } })).refreshCipher, previous.refreshCipher);
+  refreshScopes = [...exchangeScopes, driveWrite];
+  assert.match((await callback(await requestPermission())).headers.get('location'), /\/app\/cleanup\?google=trash-access-granted$/);
+  assert.deepEqual(providerDeletes, []);
+});
+test('permanent deletion requires authorization and only sends Google deletes for eligible Trash items', async () => {
+  const deleteItems = (source, ids, requestHeaders = headers(token)) => realFetch(`${base}/api/v1/google-storage/${source}/trash/delete`, {
+    method: 'POST', headers: requestHeaders, body: JSON.stringify({ ids }),
+  });
+  refreshScopes = ['https://www.googleapis.com/auth/gmail.modify', driveWrite];
+  assert.equal((await deleteItems('gmail', ['trashMail'])).status, 403);
+  assert.equal((await deleteItems('drive', ['trashDrive'], headers(otherToken))).status, 403);
+  assert.deepEqual(providerDeletes, []);
+  refreshScopes = [...refreshScopes, gmailDelete];
+  const gmail = await deleteItems('gmail', ['trashMail', 'activeMail']);
+  assert.equal(gmail.status, 200);
+  assert.deepEqual((await gmail.json()).results.map(item => item.status), ['deleted', 'skipped']);
+  const drive = await deleteItems('drive', ['trashDrive', 'activeDrive', 'otherDrive']);
+  assert.equal(drive.status, 200);
+  assert.deepEqual((await drive.json()).results.map(item => item.status), ['deleted', 'skipped', 'skipped']);
+  assert.deepEqual(providerDeletes, ['trashMail', 'trashDrive']);
 });
 test('disconnect during a read discards late metadata and clears pending authorization', async () => {
   let release; block = new Promise(resolve => { release = resolve; });
