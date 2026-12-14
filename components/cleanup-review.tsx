@@ -1,7 +1,8 @@
 import { moveItemsToTrash, requestTrashPermission, TrashPermissionRequired, type GoogleStorage } from "@/lib/google-storage-api";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { DriveTrashSelection } from "./drive-trash-selection";
 import { GoogleTrash } from "./google-trash";
+import { ItemGroupSelection } from "./item-group-selection";
 import { useGooglePages } from "./use-google-pages";
 
 type Snapshot = NonNullable<GoogleStorage["snapshot"]>;
@@ -51,13 +52,29 @@ function MailRows({ items, selected, toggle, busy }: { items: Item[]; selected: 
 }
 
 export function CleanupReview({ snapshot, refresh }: { snapshot: Snapshot; refresh: () => void }) {
-  const pages = useGooglePages(snapshot, "active");
-  const loaded = pages.current ?? snapshot;
+  const { current, busy: loadingPage, error: pageError, loadMore } = useGooglePages(snapshot, "active");
+  const loaded = current ?? snapshot;
+  const pageBoundary = useRef<HTMLParagraphElement>(null);
+  const nextSource = loaded.gmail.nextCursor ? "gmail" : loaded.drive.nextCursor ? "drive" : null;
   const [selectedMail, setSelectedMail] = useState<Set<string>>(() => new Set());
   const [trashedMail, setTrashedMail] = useState<Set<string>>(() => new Set());
   const [busy, setBusy] = useState(false);
   const [mailMessage, setMailMessage] = useState("");
   const [mailPermission, setMailPermission] = useState<TrashPermissionRequired | null>(null);
+
+  useEffect(() => {
+    const boundary = pageBoundary.current;
+    if (!boundary || !nextSource || loadingPage || pageError) return;
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) {
+        observer.disconnect();
+        void loadMore(nextSource);
+      }
+    });
+    observer.observe(boundary);
+    return () => observer.disconnect();
+  }, [loadingPage, loadMore, nextSource, pageError]);
+
   function toggleMail(id: string) {
     setSelectedMail(previous => {
       const next = new Set(previous);
@@ -99,11 +116,19 @@ export function CleanupReview({ snapshot, refresh }: { snapshot: Snapshot; refre
   const mailGroups = group(mail, mailCategory);
   const newsletters = mailGroups.get("Newsletters and digests") || [];
 
+  function mailGroup(name: string, items: Item[]) {
+    return <>
+      <ItemGroupSelection name={name} items={items} selected={selectedMail} setSelected={setSelectedMail} disabled={busy || loadingPage} />
+      <MailRows items={items} selected={selectedMail} toggle={toggleMail} busy={busy} />
+    </>;
+  }
+
   return <div className="cleanup-review-content">
-    <p>Recommendations use the retrieved Gmail subjects and Drive file metadata. Every retrieved item is considered regardless of size.</p>
+    <p>Recommendations use the retrieved Gmail subjects and Drive file metadata. Select all applies to loaded items.</p>
     <GoogleTrash />
     <div className="inline-links">
       <button className="button small" type="button" disabled={busy || !selectedMailCount} onClick={() => void moveMailSelection()}>Move Gmail selection to Trash ({selectedMailCount})</button>
+      {mail.length > 0 && <button className="secondary" type="button" disabled={busy || loadingPage || selectedMailCount === mail.length} onClick={() => setSelectedMail(new Set(mail.map(item => item.id)))}>Select all Gmail messages</button>}
       {selectedMailCount > 0 && <button className="secondary" type="button" disabled={busy} onClick={() => setSelectedMail(new Set())}>Clear Gmail selection</button>}
     </div>
     {mailMessage && <p role="status">{mailMessage}</p>}
@@ -111,12 +136,7 @@ export function CleanupReview({ snapshot, refresh }: { snapshot: Snapshot; refre
       const result = await requestTrashPermission(mailPermission);
       if (!result.ok) setMailMessage(result.message || "Could not open Google consent.");
     }}>Review Google permissions</button>}
-    <div className="inline-links">
-      {loaded.gmail.nextCursor && <button className="secondary" type="button" disabled={pages.busy} onClick={() => void pages.loadMore("gmail")}>Load more Gmail messages</button>}
-      {loaded.drive.nextCursor && <button className="secondary" type="button" disabled={pages.busy} onClick={() => void pages.loadMore("drive")}>Load more Drive items</button>}
-    </div>
-    {pages.error && <p role="status">{pages.error}</p>}
-    <DriveTrashSelection items={loaded.drive.items} refresh={refresh}>{(visible, row) => {
+    <DriveTrashSelection items={loaded.drive.items} refresh={refresh}>{(visible, row, groupSelection) => {
       const folderType = "application/vnd.google-apps.folder";
       const folders = visible.filter(item => item.type === folderType);
       const visibleIds = new Set(visible.map(item => item.id));
@@ -125,22 +145,50 @@ export function CleanupReview({ snapshot, refresh }: { snapshot: Snapshot; refre
       const categories = group(visible.filter(item => item.type !== folderType && !copyIds.has(item.id)), driveCategory);
       return <>
         <h3>What to review for removal</h3>
-        {copies.length > 0 && <details open><summary>Possible Drive copies ({copies.length} groups)</summary><p>These files have similar names, the same type, and the same reported size. Compare their contents before removing a copy.</p>{copies.map(items => <details key={items[0].id} open><summary>{items[0].name} ({items.length} files)</summary><ul>{items.map(item => <li key={item.id}>{row(item)}</li>)}</ul></details>)}</details>}
-        {newsletters.length > 0 && <details><summary>Newsletters and digests ({newsletters.length} {newsletters.length === 1 ? "message" : "messages"})</summary><p>Review these subject matches for messages you no longer need.</p><MailRows items={newsletters} selected={selectedMail} toggle={toggleMail} busy={busy} /></details>}
+        {copies.length > 0 && <details open>
+          <summary>Possible Drive copies ({copies.length} groups)</summary>
+          <p>These files have similar names, the same type, and the same reported size. Compare their contents before removing a copy.</p>
+          {groupSelection("Possible Drive copies", copies.flat())}
+          {copies.map(items => <details key={items[0].id} open>
+            <summary>{items[0].name} ({items.length} files)</summary>
+            {groupSelection(`${items[0].name} copies`, items)}
+            <ul>{items.map(item => <li key={item.id}>{row(item)}</li>)}</ul>
+          </details>)}
+        </details>}
+        {newsletters.length > 0 && <details>
+          <summary>Newsletters and digests ({newsletters.length} {newsletters.length === 1 ? "message" : "messages"})</summary>
+          <p>Review these subject matches for messages you no longer need.</p>
+          {mailGroup("Newsletter recommendations", newsletters)}
+        </details>}
         {!copies.length && !newsletters.length && <p>No removal candidates stood out in this batch. You can still review the suggested groups below.</p>}
         <h3>Suggested folders and labels</h3>
         <details open><summary>Google Drive → GuardRail Review</summary>
-        {folders.length > 0 && <details open><summary>Existing Drive folders ({folders.length})</summary><ul>{folders.map(item => <li key={item.id}>{row(item)}</li>)}</ul></details>}
-        {[...categories].map(([name, items]) => <details key={name} open><summary>{name} ({items.length})</summary><ul>{items.map(item => <li key={item.id}>{row(item)}</li>)}</ul></details>)}
+        {groupSelection("Google Drive review", visible.filter(item => !copyIds.has(item.id)))}
+        {folders.length > 0 && <details open>
+          <summary>Existing Drive folders ({folders.length})</summary>
+          {groupSelection("Existing Drive folders", folders)}
+          <ul>{folders.map(item => <li key={item.id}>{row(item)}</li>)}</ul>
+        </details>}
+        {[...categories].map(([name, items]) => <details key={name} open>
+          <summary>{name} ({items.length})</summary>
+          {groupSelection(name, items)}
+          <ul>{items.map(item => <li key={item.id}>{row(item)}</li>)}</ul>
+        </details>)}
         {copies.length > 0 && <p>Possible copies are listed under “What to review for removal.”</p>}
         {!visible.length && <p>No files or folders in the retrieved Drive items.</p>}
         </details>
       </>;
     }}</DriveTrashSelection>
     <details open><summary>Gmail → GuardRail Review</summary>
-      {[...mailGroups].map(([name, items]) => <details key={name}><summary>{name} ({items.length})</summary><MailRows items={items} selected={selectedMail} toggle={toggleMail} busy={busy} /></details>)}
+      <ItemGroupSelection name="Gmail review" items={mail} selected={selectedMail} setSelected={setSelectedMail} disabled={busy || loadingPage} />
+      {[...mailGroups].map(([name, items]) => <details key={name}>
+        <summary>{name} ({items.length})</summary>
+        {mailGroup(name, items)}
+      </details>)}
       {!mail.length && <p>No messages in the retrieved Gmail items.</p>}
     </details>
-    <p className="source-note">Suggested folders and Gmail labels are previews. Trash applies to the selected existing Google items.</p>
+    {pageError && <p role="status">{pageError}</p>}
+    {loadingPage && <p role="status">Loading more items…</p>}
+    <p ref={pageBoundary} className="source-note">Suggested folders and Gmail labels are previews. Trash applies to the selected existing Google items.</p>
   </div>;
 }

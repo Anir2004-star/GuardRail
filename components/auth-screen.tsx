@@ -174,7 +174,7 @@ export function AuthScreen({ mode }: { mode: "login" | "signup" | "forgot" }) {
           {verificationEmail && <ResendVerification email={verificationEmail} />}
           {!forgot && <GoogleSignIn key={mode} mode={signup ? "signup" : "login"} disabled={isSubmitting || signedIn || accountCreated} onBusy={setGoogleBusy} onSuccess={() => { resetField("password"); resetField("confirm"); setSignedIn(true); router.replace("/app/dashboard"); }} />}
           <p className="auth-foot">{signup || forgot ? <Link href="/login">Back to sign in</Link> : <>New here? <Link href="/signup">Create an account</Link></>}</p>
-          <p className="muted-copy">{signup ? "Your password is sent to the backend and stored only as a hash. It is not saved in browser storage." : forgot ? "Reset links expire after a short time and can be used once." : "Your password is sent securely to the backend over HTTPS in production. It is never saved in browser storage."}</p>
+          {(signup || forgot) && <p className="muted-copy">{signup ? "Your password is sent to the backend and stored only as a hash. It is not saved in browser storage." : "Reset links expire after a short time and can be used once."}</p>}
         </div>
       </section>
       <aside className="auth-art"><div><h2>Your data deserves<br />a second thought.</h2><p>Every recommendation is transparent. Every destructive action waits for you.</p></div></aside>

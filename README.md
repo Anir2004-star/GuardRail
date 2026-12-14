@@ -24,26 +24,21 @@ Provider files and cloud storage totals remain sample data. Paired Windows devic
 
 ## Run locally
 
-```bash
-npm install
-npm run dev
-```
+Complete the one-time setup in [the backend README](backend/README.md), install
+the frontend dependencies with `npm install`, and open Docker Desktop.
 
-Open `http://localhost:3000` for the landing page or `http://localhost:3000/app/dashboard` for the application.
+Run `npm run dev` from the repository root each time you start GuardRail. This
+starts PostgreSQL, starts or reuses the local backend, waits for its database
+connection, and then starts the website. Leave this terminal open while using
+GuardRail. Open `http://localhost:3000` once Next.js reports that it is ready.
+
+If you manage PostgreSQL and the backend separately, use `npm run dev:web` for
+the frontend alone.
 
 ## Real signup
 
-First complete the database, migration and private environment setup in
-[`backend/README.md`](backend/README.md). Keep Docker Desktop running and start
-the Express backend in its own terminal:
-
-```cmd
-cd backend
-npm run dev
-```
-
-Run the frontend's `npm run dev` in a separate terminal at the repository root,
-then visit `http://localhost:3000/signup`. The default API address is
+Start GuardRail from the repository root as described above, then visit
+`http://localhost:3000/signup`. The default API address is
 `http://localhost:4000`. To change it, put the following public setting in the
 root `.env.local` (not `backend/.env`):
 
@@ -216,8 +211,7 @@ Mailpit, which catches email on your computer instead of sending it to a real in
    `docker compose --env-file .env.postgres --profile mail up -d`.
 2. For a fresh checkout, run `npm run db:generate` and `npm run db:deploy` there.
    The additive password-reset migration has already been applied on this machine.
-3. Start the backend with `npm run dev` from `backend`, and the frontend with
-   `npm run dev` from the project root, in separate terminals.
+3. Start the app with `npm run dev` from the project root.
 4. Visit `http://localhost:3000/forgot-password` and enter a registered email.
 5. Open `http://localhost:8025`, open the captured email, and follow its reset link.
 6. Choose a new password with at least 8 characters, uppercase, lowercase, a

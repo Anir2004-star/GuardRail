@@ -40,7 +40,7 @@ export function GoogleTrash() {
     if (event.currentTarget.open && !snapshot && !busy && !message) void load();
   }}>
     <summary>Trash</summary>
-    <p>Select the items you want to permanently delete from Gmail or Google Drive.</p>
+    <p>Select the items you want to permanently delete. Select all applies to the items loaded in each Trash list.</p>
     <button type="button" className="secondary" disabled={busy || deleting || pages.busy} onClick={() => void load()}>Refresh Trash</button>
     {busy && <p role="status">Loading Trash…</p>}
     {message && <p role="status">{message}</p>}
@@ -111,6 +111,12 @@ function TrashSelection({ source, list, busy, setDeleting, loadMore }: {
 
   return <section aria-label={`${label} Trash`}>
     <h4>{label} Trash</h4>
+    {visible.length > 0 && <div className="inline-links">
+      <button type="button" className="secondary" disabled={busy || chosen.length === visible.length}
+        onClick={() => setSelected(new Set(visible.map(item => item.id)))}>Select all {label} Trash items</button>
+      {chosen.length > 0 && <button type="button" className="secondary" disabled={busy}
+        onClick={() => setSelected(new Set())}>Clear {label} Trash selection</button>}
+    </div>}
     {visible.length ? <ul>{visible.map(item => <li key={item.id}>
       <label><input type="checkbox" checked={selected.has(item.id)} disabled={busy} onChange={() => toggle(item.id)} /> {item.name}</label>
       {source === "drive" && <GoogleDriveItemLink item={item} />}
