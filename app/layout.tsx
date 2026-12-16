@@ -5,7 +5,7 @@ import { SessionManager } from "@/components/session-manager";
 export const metadata: Metadata = {
   title: "Guardrail — Safe AI-powered storage cleanup",
   description:
-    "An assistant for organizing Gmail and Google Drive content, reviewing cleanup suggestions, and monitoring registered-device storage.",
+    "Review Gmail and Google Drive content and choose what to move to Trash.",
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {

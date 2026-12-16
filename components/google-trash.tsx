@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { deleteItemsFromTrash, getGoogleTrash, requestTrashPermission, TrashPermissionRequired, type GoogleStorage } from "@/lib/google-storage-api";
+import { cleanupActivityWarning, deleteItemsFromTrash, getGoogleTrash, requestTrashPermission, TrashPermissionRequired, type GoogleStorage } from "@/lib/google-storage-api";
 import { useAuthSession } from "./auth-store";
 import { useGooglePages } from "./use-google-pages";
 import { GoogleDriveItemLink } from "./google-drive-item-link";
@@ -83,12 +83,15 @@ function TrashSelection({ source, list, busy, setDeleting, loadMore }: {
     setMessage("");
     setPermission(null);
     try {
-      const results = await deleteItemsFromTrash(chosen.map(item => item.id), source);
+      const { results, activityRecorded } = await deleteItemsFromTrash(chosen.map(item => item.id), source);
       const deleted = results.filter(result => result.status === "deleted").map(result => result.id);
       setRemoved(current => new Set([...current, ...deleted]));
       setSelected(new Set());
       const remaining = chosen.length - deleted.length;
-      if (remaining) setMessage(`Deletion could not be confirmed for ${remaining} item(s). Refresh Trash to check.`);
+      setMessage([
+        remaining ? `Deletion could not be confirmed for ${remaining} item(s). Refresh Trash to check.` : "",
+        activityRecorded ? "" : cleanupActivityWarning,
+      ].filter(Boolean).join(" "));
     } catch (error) {
       if (error instanceof TrashPermissionRequired) setPermission(error);
       else setMessage(error instanceof Error ? error.message : "Could not confirm deletion. Refresh Trash to check.");

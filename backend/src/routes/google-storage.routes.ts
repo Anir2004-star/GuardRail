@@ -3,15 +3,16 @@ import { rateLimit } from "express-rate-limit";
 import { env } from "../config/env.js";
 import { requireAuth } from "../middleware/require-auth.js";
 import { requireAuthOrigin } from "../middleware/require-auth-origin.js";
-import { beginStorage, callbackPath, completeStorage, disconnectStorage, readStorage, storageCookie, trashItems } from "../services/google-storage.service.js";
+import { beginStorage, callbackPath, completeStorage, disconnectStorage, readCleanupActivity, readStorage, storageCookie, trashItems } from "../services/google-storage.service.js";
 import { z } from "zod";
 import { GoogleAuthError } from "../auth/google-identity.js";
 
 export const googleStorageRouter = Router();
 googleStorageRouter.use((_req, res, next) => { res.set("Cache-Control", "no-store"); next(); });
-const limit = rateLimit({ windowMs: 15 * 60000, limit: 30, standardHeaders: "draft-8", legacyHeaders: false,
+const googleRequestLimit = () => rateLimit({ windowMs: 15 * 60000, limit: 30, standardHeaders: "draft-8", legacyHeaders: false,
   handler: (_req, res) => { res.status(429).json({ error: { code: "TOO_MANY_REQUESTS", message: "Too many Google connection requests. Try again later." } }); },
 });
+const limit = googleRequestLimit();
 const cookieOptions = { httpOnly: true, secure: env.NODE_ENV === "production", sameSite: "lax" as const, path: callbackPath };
 googleStorageRouter.get("/callback", limit, async (req, res) => {
   // No bearer token or user ID in a redirect URL. State is single-use, expiring and browser-bound.
@@ -28,6 +29,11 @@ googleStorageRouter.get("/callback", limit, async (req, res) => {
     // Invalid or expired browser state uses the generic connection error.
   }
   res.set("Referrer-Policy", "no-referrer").redirect(303, `${env.FRONTEND_ORIGIN}/app/${page}?google=${outcome}`);
+});
+googleStorageRouter.get(["/activity", "/activity/:before"], googleRequestLimit(), requireAuth, async (req, res) => {
+  const input = z.uuid().optional().safeParse(req.params.before);
+  if (!input.success || Object.keys(req.query).length) throw new GoogleAuthError(400, "INVALID_PAGE", "Invalid activity page.");
+  res.json(await readCleanupActivity(res.locals.authUser.id, input.data));
 });
 googleStorageRouter.use(limit, requireAuth);
 googleStorageRouter.use((req, _res, next) => {

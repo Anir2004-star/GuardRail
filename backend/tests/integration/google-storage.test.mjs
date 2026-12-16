@@ -39,6 +39,9 @@ before(async () => {
     if (!String(url).startsWith('https://')) return realFetch(url, options);
     assert.equal(options.headers.Authorization, 'Bearer isolated-provider-access-token');
     const target = new URL(url);
+    if (options.method === 'POST' && target.pathname.endsWith('/moveMail/trash')) {
+      return Response.json({ id: 'moveMail', labelIds: ['TRASH'] });
+    }
     if (options.method === 'DELETE') {
       providerDeletes.push(target.pathname.split('/').at(-1));
       return new Response(null, { status: 204 });
@@ -115,8 +118,8 @@ test('Trash consent must grant full Gmail access on the saved authorization befo
   assert.deepEqual(providerDeletes, []);
 });
 test('permanent deletion requires authorization and only sends Google deletes for eligible Trash items', async () => {
-  const deleteItems = (source, ids, requestHeaders = headers(token)) => realFetch(`${base}/api/v1/google-storage/${source}/trash/delete`, {
-    method: 'POST', headers: requestHeaders, body: JSON.stringify({ ids }),
+  const deleteItems = (source, ids, requestHeaders = headers(token), operationId) => realFetch(`${base}/api/v1/google-storage/${source}/trash/delete`, {
+    method: 'POST', headers: requestHeaders, body: JSON.stringify({ ids, operationId }),
   });
   refreshScopes = ['https://www.googleapis.com/auth/gmail.modify', driveWrite];
   assert.equal((await deleteItems('gmail', ['trashMail'])).status, 403);
@@ -126,10 +129,35 @@ test('permanent deletion requires authorization and only sends Google deletes fo
   const gmail = await deleteItems('gmail', ['trashMail', 'activeMail']);
   assert.equal(gmail.status, 200);
   assert.deepEqual((await gmail.json()).results.map(item => item.status), ['deleted', 'skipped']);
-  const drive = await deleteItems('drive', ['trashDrive', 'activeDrive', 'otherDrive']);
+  const driveOperation = randomUUID();
+  const drive = await deleteItems('drive', ['trashDrive'], headers(token), driveOperation);
   assert.equal(drive.status, 200);
-  assert.deepEqual((await drive.json()).results.map(item => item.status), ['deleted', 'skipped', 'skipped']);
+  assert.deepEqual((await drive.json()).results.map(item => item.status), ['deleted']);
+  const driveNext = await deleteItems('drive', ['activeDrive', 'otherDrive'], headers(token), driveOperation);
+  assert.equal(driveNext.status, 200);
+  assert.deepEqual((await driveNext.json()).results.map(item => item.status), ['skipped', 'skipped']);
   assert.deepEqual(providerDeletes, ['trashMail', 'trashDrive']);
+  const moved = await realFetch(`${base}/api/v1/google-storage/gmail/trash`, {
+    method: 'POST', headers: headers(token), body: JSON.stringify({ ids: ['moveMail'], operationId: randomUUID() }),
+  });
+  assert.equal(moved.status, 200);
+  assert.equal((await moved.json()).activityRecorded, true);
+  const activity = `${base}/api/v1/google-storage/activity`;
+  await prisma.googleCleanupActivity.create({ data: { userId: owner.id, source: 'gmail', action: 'deleted', itemCount: 4 } });
+  assert.equal((await realFetch(activity)).status, 401);
+  const ownerActivity = await (await realFetch(activity, { headers: headers(token) })).json();
+  assert.equal(ownerActivity.nextCursor, null);
+  assert.deepEqual(ownerActivity.entries.map(({ source, action, itemCount }) => ({ source, action, itemCount })), [
+    { source: 'gmail', action: 'trashed', itemCount: 1 },
+    { source: 'drive', action: 'deleted', itemCount: 1 },
+  ]);
+  assert.deepEqual(ownerActivity.earlierTotals, [{ source: 'gmail', action: 'deleted', itemCount: 5 }]);
+  assert.equal(ownerActivity.entries.find(entry => entry.source === 'drive').submittedCount, 3);
+  assert.deepEqual(await (await realFetch(activity, { headers: headers(otherToken) })).json(), { entries: [], earlierTotals: [], nextCursor: null });
+  const otherAccountCursor = await realFetch(`${activity}/${ownerActivity.entries[0].id}`, { headers: headers(otherToken) });
+  assert.equal(otherAccountCursor.status, 400);
+  const older = await (await realFetch(`${activity}/${ownerActivity.entries[0].id}`, { headers: headers(token) })).json();
+  assert.deepEqual(older.entries, ownerActivity.entries.slice(1));
 });
 test('disconnect during a read discards late metadata and clears pending authorization', async () => {
   let release; block = new Promise(resolve => { release = resolve; });

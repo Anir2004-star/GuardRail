@@ -140,8 +140,49 @@ export async function disconnectStorage(userId: string) {
 const text = z.string().max(2048);
 const numericBytes = z.string().regex(/^\d+$/).transform(Number).pipe(z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER));
 const driveFileId = z.string().regex(/^[A-Za-z0-9_-]{1,256}$/);
+
+export async function readCleanupActivity(userId: string, before?: string) {
+  const pageSize = 30;
+  const boundary = before && await prisma.googleCleanupActivity.findFirst({
+    where: { userId, id: before, operationId: { not: null } },
+    select: { id: true, createdAt: true },
+  });
+  if (before && !boundary) throw new GoogleAuthError(400, "INVALID_PAGE", "Refresh Activity to start from the latest entries.");
+  const [rows, earlier] = await Promise.all([
+    prisma.googleCleanupActivity.findMany({
+      where: {
+        userId,
+        operationId: { not: null },
+        ...(boundary ? { OR: [
+          { createdAt: { lt: boundary.createdAt } },
+          { createdAt: boundary.createdAt, id: { lt: boundary.id } },
+        ] } : {}),
+      },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      take: pageSize + 1,
+      select: { id: true, source: true, action: true, itemCount: true, submittedCount: true, createdAt: true },
+    }),
+    before ? [] : prisma.googleCleanupActivity.groupBy({
+      by: ["source", "action"],
+      where: { userId, operationId: null },
+      _sum: { itemCount: true },
+      orderBy: [{ source: "asc" }, { action: "asc" }],
+    }),
+  ]);
+  const entries = rows.slice(0, pageSize);
+  const earlierTotals = earlier.map(({ source, action, _sum }) => ({
+    source,
+    action,
+    itemCount: _sum.itemCount ?? 0,
+  }));
+  return { entries, earlierTotals, nextCursor: rows.length > pageSize ? entries.at(-1)!.id : null };
+}
+
 export async function trashItems(userId: string, email: string, input: unknown, source: "drive" | "gmail", permanent = false) {
-  const selection = z.object({ ids: z.array(driveFileId).min(1).max(10) }).strict().safeParse(input);
+  const selection = z.object({
+    ids: z.array(driveFileId).min(1).max(10),
+    operationId: z.uuid().optional(),
+  }).strict().safeParse(input);
   if (!selection.success) throw new GoogleAuthError(400, "INVALID_TRASH_SELECTION", "Select between one and ten items.");
   const connection = await prisma.googleStorageConnection.findUnique({ where: { userId } });
   if (!connection || connection.email.toLowerCase() !== email.toLowerCase()) throw new GoogleAuthError(403, "TRASH_PERMISSION_REQUIRED", "Connect this Google account to manage items.");
@@ -164,7 +205,7 @@ export async function trashItems(userId: string, email: string, input: unknown, 
 
   const headers = { Authorization: `Bearer ${providerToken}`, "Content-Type": "application/json" };
   const signal = AbortSignal.timeout(12000);
-  const results = await Promise.all([...new Set(selection.data.ids)].map(async id => {
+  const outcomes = await Promise.all([...new Set(selection.data.ids)].map(async id => {
     const url = source === "gmail" ? `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(id)}` :
       `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(id)}`;
     if (permanent) {
@@ -191,7 +232,7 @@ export async function trashItems(userId: string, email: string, input: unknown, 
       if (!item.ok) return { id, status: "skipped" };
       const metadata = z.object({ ownedByMe: z.boolean(), trashed: z.boolean(), capabilities: z.object({ canTrash: z.boolean() }) }).parse(await item.json());
       if (!metadata.ownedByMe) return { id, status: "skipped" };
-      if (metadata.trashed) return { id, status: "trashed" };
+      if (metadata.trashed) return { id, status: "trashed", alreadyTrashed: true };
       if (!metadata.capabilities.canTrash) return { id, status: "skipped" };
       const latest = await prisma.googleStorageConnection.findUnique({ where: { userId }, select: { refreshCipher: true } });
       if (latest?.refreshCipher !== connection.refreshCipher) return { id, status: "skipped" };
@@ -201,7 +242,29 @@ export async function trashItems(userId: string, email: string, input: unknown, 
       return { id, status: body.success ? "trashed" : "unknown" };
     } catch { return { id, status: "unknown" }; }
   }));
-  return { results };
+  const action = permanent ? "deleted" : "trashed";
+  const itemCount = outcomes.filter(item => item.status === action && !item.alreadyTrashed).length;
+  const { operationId } = selection.data;
+  let activityRecorded = true;
+  if (operationId || itemCount) {
+    try {
+      if (operationId) {
+        const submittedCount = outcomes.length;
+        await prisma.googleCleanupActivity.upsert({
+          where: { userId_source_action_operationId: { userId, source, action, operationId } },
+          create: { userId, source, action, operationId, itemCount, submittedCount },
+          update: { itemCount: { increment: itemCount }, submittedCount: { increment: submittedCount } },
+        });
+      } else {
+        await prisma.googleCleanupActivity.create({ data: { userId, source, action, itemCount } });
+      }
+    } catch {
+      // Google already completed the action. Preserve its result even if writing history fails.
+      console.warn("Could not record Google cleanup activity.");
+      activityRecorded = false;
+    }
+  }
+  return { results: outcomes.map(({ id, status }) => ({ id, status })), activityRecorded };
 }
 
 async function canDeleteFromTrash(url: string, source: "gmail" | "drive", headers: HeadersInit, signal: AbortSignal) {

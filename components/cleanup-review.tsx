@@ -1,4 +1,4 @@
-import { moveItemsToTrash, requestTrashPermission, TrashPermissionRequired, type GoogleStorage } from "@/lib/google-storage-api";
+import { cleanupActivityWarning, moveItemsToTrash, requestTrashPermission, TrashPermissionRequired, type GoogleStorage } from "@/lib/google-storage-api";
 import { useEffect, useRef, useState } from "react";
 import { DriveTrashSelection } from "./drive-trash-selection";
 import { GoogleTrash } from "./google-trash";
@@ -92,13 +92,13 @@ export function CleanupReview({ snapshot, refresh }: { snapshot: Snapshot; refre
     setMailPermission(null);
     setMailMessage("");
     try {
-      const results = await moveItemsToTrash(chosenMail.map(item => item.id), "gmail");
+      const { results, activityRecorded } = await moveItemsToTrash(chosenMail.map(item => item.id), "gmail");
       const moved = results.filter(item => item.status === "trashed").map(item => item.id);
       setTrashedMail(previous => new Set([...previous, ...moved]));
       setSelectedMail(new Set());
       const notSent = results.filter(item => item.status === "notSent").length;
       const unsuccessful = results.length - moved.length - notSent;
-      setMailMessage(`${moved.length} moved to Gmail Trash.${unsuccessful ? ` ${unsuccessful} could not be confirmed. Check Trash before trying again.` : ""}${notSent ? ` ${notSent} were left untouched after the batch stopped.` : ""}`);
+      setMailMessage(`${moved.length} moved to Gmail Trash.${unsuccessful ? ` ${unsuccessful} could not be confirmed. Check Trash before trying again.` : ""}${notSent ? ` ${notSent} were left untouched after the batch stopped.` : ""}${activityRecorded ? "" : ` ${cleanupActivityWarning}`}`);
       refresh();
     } catch (error) {
       if (error instanceof TrashPermissionRequired) {

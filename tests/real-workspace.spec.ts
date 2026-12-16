@@ -4,7 +4,6 @@ test('account pages discard legacy sample data and display only owner/provider r
   const headers = { 'Access-Control-Allow-Origin': new URL(baseURL!).origin, 'Access-Control-Allow-Credentials': 'true', 'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-Google-Page-Cursor', 'Access-Control-Allow-Methods': 'GET, POST, DELETE' };
   await context.addCookies([{ name: 'guardrail_refresh', value: 'A'.repeat(43), domain: 'localhost', path: '/api/v1/auth', httpOnly: true }]);
   await context.route('**/api/v1/auth/**', route => route.fulfill({ headers, json: new URL(route.request().url()).pathname.endsWith('/me') ? { user } : { user, accessToken: 'real-owner-access', tokenType: 'Bearer', expiresIn: 900 } }));
-  await context.route('**/api/v1/devices', route => route.fulfill({ headers, json: { devices: [] } }));
   let connected = false;
   let moreDriveItems = false;
   await context.route('**/api/v1/google-storage', route => route.fulfill(route.request().method() === 'OPTIONS' ? { status: 204, headers } : { headers, json: { configured: true, connected, email: user.email, connectedAt: connected ? '2026-11-15T01:00:00Z' : null, snapshot: connected ? { fetchedAt: '2026-11-15T01:01:00Z', quota: { usedBytes: 2048, driveBytes: 1024, limitBytes: 4096 }, gmail: { partial: true, items: [{ id: 'email1', name: 'Real provider subject', bytes: 123, type: 'Email', modifiedAt: null }] }, drive: { partial: moreDriveItems, nextCursor: moreDriveItems ? 'drive-next' : null, items: [{ id: 'file1', name: 'Tiny file.pdf', bytes: 200, type: 'application/pdf', modifiedAt: null }, { id: 'copy1', name: 'Tiny file (2).pdf', bytes: 200, type: 'application/pdf', modifiedAt: null }, { id: 'folder1', name: 'Old folder', bytes: null, type: 'application/vnd.google-apps.folder', modifiedAt: null }] } } : null } }));
@@ -64,10 +63,12 @@ test('account pages discard legacy sample data and display only owner/provider r
     } } });
   });
   const batchSizes: number[] = [];
+  const batchOperations = new Set<string>();
   await context.route('**/api/v1/google-storage/drive/trash', async route => {
     if (route.request().method() === 'OPTIONS') { await route.fulfill({ status: 204, headers }); return; }
-    const ids: string[] = route.request().postDataJSON().ids;
+    const { ids, operationId } = route.request().postDataJSON() as { ids: string[]; operationId: string };
     batchSizes.push(ids.length);
+    batchOperations.add(operationId);
     await route.fulfill({ headers, json: { results: ids.map(id => ({ id, status: 'trashed' })) } });
   });
   moreDriveItems = true;
@@ -80,6 +81,7 @@ test('account pages discard legacy sample data and display only owner/provider r
   await page.getByRole('button', { name: 'Move to Drive Trash (11)' }).click();
   await expect(page.getByText('11 items moved to Drive Trash or already there.')).toBeVisible();
   expect(batchSizes).toEqual([10, 1]);
+  expect([...batchOperations]).toEqual([expect.stringMatching(/^[\da-f-]{36}$/i)]);
   let gmailSubmitted: string[] = [];
   await context.route('**/api/v1/google-storage/gmail/trash', async route => {
     if (route.request().method() === 'OPTIONS') { await route.fulfill({ status: 204, headers }); return; }
@@ -138,14 +140,25 @@ test('account pages discard legacy sample data and display only owner/provider r
   await expect(trashMessage).toHaveCount(0);
   await expect(mailTrash.getByRole('status')).toHaveCount(0);
   expect(deletedIds).toEqual(['email1']);
+  await context.route('**/api/v1/google-storage/activity', route => route.fulfill({
+    headers,
+    json: {
+      entries: [{ id: user.id, source: 'gmail', action: 'deleted', submittedCount: 1, itemCount: deletedIds.length, createdAt: '2026-12-16T05:00:00Z' }],
+      earlierTotals: [{ source: 'drive', action: 'deleted', itemCount: 26 }],
+      nextCursor: null,
+    },
+  }));
+  await page.goto('/app/activity');
+  await expect(page.getByRole('row', { name: /Permanent deletion Gmail 1 1/ })).toBeVisible();
+  await expect(page.getByRole('row')).toHaveCount(2);
+  await page.getByText('Earlier cleanup totals', { exact: true }).click();
+  await expect(page.getByText('26 Google Drive items permanently deleted', { exact: true })).toBeVisible();
   await page.goto('/app/assistant');
   await expect(page.getByRole('heading', { name: 'AI Assistant', exact: true })).toBeVisible();
-  await page.getByRole('combobox', { name: 'Assistant scope' }).selectOption('devices');
-  await page.getByRole('button', { name: 'Show my devices', exact: true }).click();
-  await expect(page.locator('.assistant-history')).toContainText('No device is registered yet.');
+  await page.getByRole('combobox', { name: 'Assistant scope' }).selectOption('gmail');
+  await page.getByRole('button', { name: 'Review large items', exact: true }).click();
+  await expect(page.locator('.assistant-history')).toContainText('Real provider subject');
   await expect(page.locator('.assistant-history')).not.toContainText('Fake Sample');
   await page.getByRole('button', { name: 'New conversation' }).click();
   await expect(page.locator('.assistant-message')).toHaveCount(0);
-  await page.getByRole('navigation', { name: 'Workspace navigation' }).getByRole('link', { name: 'My devices', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Add device', exact: true })).toBeVisible();
 });

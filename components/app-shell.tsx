@@ -2,12 +2,12 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { Activity, Bell, Bot, ChevronDown, FileHeart, Home, Laptop, Menu, PanelLeftClose, Search, Settings, Sparkles, Unplug, X } from "lucide-react";
+import { Activity, Bell, Bot, ChevronDown, FileHeart, Home, Menu, PanelLeftClose, Search, Settings, Sparkles, Unplug, X } from "lucide-react";
 import { useAuthSession } from "./auth-store";
 import { leaveClientSession, logoutClientSession } from "@/lib/session-coordinator";
 import { SessionNotice } from "./session-manager";
 
-const items = [{ name: "Overview", icon: Home, route: "dashboard" }, { name: "AI Assistant", icon: Bot, route: "assistant" }, { name: "My devices", icon: Laptop, route: "devices" }, { name: "Connections & Devices", icon: Unplug, route: "connections" }, { name: "Cleanup Review", icon: Sparkles, route: "cleanup" }, { name: "Protected Items", icon: FileHeart, route: "protected" }, { name: "Activity", icon: Activity, route: "activity" }, { name: "Settings", icon: Settings, route: "settings" }];
+const items = [{ name: "Overview", icon: Home, route: "dashboard" }, { name: "AI Assistant", icon: Bot, route: "assistant" }, { name: "Connections", icon: Unplug, route: "connections" }, { name: "Cleanup Review", icon: Sparkles, route: "cleanup" }, { name: "Protected Items", icon: FileHeart, route: "protected" }, { name: "Activity", icon: Activity, route: "activity" }, { name: "Settings", icon: Settings, route: "settings" }];
 export function AppShell({ children }: { children: React.ReactNode }) {
   const [offline, setOffline] = useState(false); const [open, setOpen] = useState(false); const [collapsed, setCollapsed] = useState(false); const [profileOpen, setProfileOpen] = useState(false);
   const session = useAuthSession(state => state.session); const status = useAuthSession(state => state.status);

@@ -30,6 +30,7 @@ model User {
   devices         Device[]
   googleStorage   GoogleStorageConnection?
   storageChallenges GoogleStorageChallenge[]
+  cleanupActivity GoogleCleanupActivity[]
 
   @@map("users")
 }
@@ -53,6 +54,32 @@ model GoogleStorageChallenge {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
   @@index([expiresAt])
   @@map("google_storage_challenges")
+}
+
+model GoogleCleanupActivity {
+  id String @id @default(uuid()) @db.Uuid
+  userId String @map("user_id") @db.Uuid
+  source GoogleCleanupSource
+  action GoogleCleanupAction
+  operationId String? @map("operation_id") @db.Uuid
+  submittedCount Int? @map("submitted_count")
+  itemCount Int @map("item_count")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt(sort: Desc), id(sort: Desc)])
+  @@unique([userId, source, action, operationId], map: "google_cleanup_activity_operation_key")
+  @@map("google_cleanup_activity")
+}
+
+enum GoogleCleanupSource {
+  gmail
+  drive
+}
+
+enum GoogleCleanupAction {
+  trashed
+  deleted
 }
 
 model RefreshSession {

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { moveDriveItemsToTrash, requestTrashPermission, TrashPermissionRequired, type GoogleStorage } from "@/lib/google-storage-api";
+import { cleanupActivityWarning, moveDriveItemsToTrash, requestTrashPermission, TrashPermissionRequired, type GoogleStorage } from "@/lib/google-storage-api";
 import { GoogleDriveItemLink } from "./google-drive-item-link";
 import { ItemGroupSelection } from "./item-group-selection";
 
@@ -27,7 +27,7 @@ export function DriveTrashSelection({ items, refresh, children }: { items: Drive
     setPermission(null);
     setMessage("");
     try {
-      const results = await moveDriveItemsToTrash(chosen.map(item => item.id));
+      const { results, activityRecorded } = await moveDriveItemsToTrash(chosen.map(item => item.id));
       const trashed = results.filter(item => item.status === "trashed").map(item => item.id);
       const skipped = results.filter(item => item.status === "skipped").length;
       const unknown = results.filter(item => item.status === "unknown").length;
@@ -39,6 +39,7 @@ export function DriveTrashSelection({ items, refresh, children }: { items: Drive
         skipped ? `${skipped} skipped. Check ownership and permissions in Drive.` : "",
         unknown ? `${unknown} could not be confirmed. Check Drive Trash before trying again.` : "",
         notSent ? `${notSent} were left untouched after the batch stopped.` : "",
+        activityRecorded ? "" : cleanupActivityWarning,
       ].filter(Boolean).join(" "));
       refresh();
     } catch (error) {

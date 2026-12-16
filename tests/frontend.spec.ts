@@ -1,13 +1,25 @@
 import { test, expect } from "@playwright/test";
 
-const cors = { "Access-Control-Allow-Origin": "http://localhost:3100", "Access-Control-Allow-Credentials": "true", "Access-Control-Allow-Methods": "GET, POST", "Access-Control-Allow-Headers": "Authorization, Content-Type" };
+function corsHeaders(baseURL: string) {
+  return {
+    "Access-Control-Allow-Origin": new URL(baseURL).origin,
+    "Access-Control-Allow-Credentials": "true",
+    "Access-Control-Allow-Methods": "GET, POST",
+    "Access-Control-Allow-Headers": "Authorization, Content-Type",
+  };
+}
+
 const user = { id: "71e23186-bc0e-4f4c-bdf5-ac0df68cf038", name: "Workspace Owner", firstName: "Workspace", middleName: null, lastName: "Owner", email: "owner@example.org", createdAt: "2026-11-01T12:00:00.000Z" };
-test.beforeEach(async ({ context }) => {
+test.beforeEach(async ({ context, baseURL }) => {
+  const cors = corsHeaders(baseURL!);
   await context.addCookies([{ name: "guardrail_refresh", value: "A".repeat(43), domain: "localhost", path: "/api/v1/auth", httpOnly: true }]);
   await context.route("**/api/v1/**", async route => {
     if (route.request().method() === "OPTIONS") { await route.fulfill({ status: 204, headers: cors }); return; }
     const path = new URL(route.request().url()).pathname;
-    const json = path.endsWith("/refresh") ? { user, accessToken: "workspace-test-access", tokenType: "Bearer", expiresIn: 900 } : path.endsWith("/me") ? { user } : path.endsWith("/devices") ? { devices: [] } : { configured: false, connected: false, email: user.email, connectedAt: null, snapshot: null };
+    const json = path.endsWith("/refresh") ? { user, accessToken: "workspace-test-access", tokenType: "Bearer", expiresIn: 900 }
+      : path.endsWith("/me") ? { user }
+      : path.endsWith("/activity") ? { entries: [], nextCursor: null }
+      : { configured: false, connected: false, email: user.email, connectedAt: null, snapshot: null };
     await route.fulfill({ headers: cors, json });
   });
 });
@@ -18,7 +30,8 @@ test("all sidebar pages navigate with real identity and no sample actions", asyn
   const errors: string[] = []; page.on("pageerror", error => errors.push(error.message));
   await page.goto("/app/dashboard");
   const nav = page.getByRole("navigation", { name: "Workspace navigation" });
-  for (const name of ["AI Assistant", "Connections & Devices", "Cleanup Review", "Protected Items", "Activity", "Settings", "Overview"]) {
+  await expect(nav.getByRole("link", { name: "My devices", exact: true })).toHaveCount(0);
+  for (const name of ["AI Assistant", "Connections", "Cleanup Review", "Protected Items", "Activity", "Settings", "Overview"]) {
     await nav.getByRole("link", { name, exact: true }).click();
     await expect(nav.getByRole("link", { name, exact: true })).toHaveAttribute("aria-current", "page");
     await expect(page.locator("main h1")).toBeVisible();
@@ -49,8 +62,9 @@ test("mobile navigation and real-data empty states fit the viewport", async ({ p
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/app/dashboard");
   await page.getByRole("button", { name: "Open navigation" }).click();
-  await page.getByRole("navigation", { name: "Workspace navigation" }).getByRole("link", { name: "Connections & Devices" }).click();
-  await expect(page.getByRole("heading", { name: "Connections & devices" })).toBeVisible();
+  await page.getByRole("navigation", { name: "Workspace navigation" }).getByRole("link", { name: "Connections", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Connections", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Add device", exact: true })).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.screenshot({ path: "test-results/real-account-mobile.png", fullPage: true });
 });
@@ -62,10 +76,12 @@ test("detailed settings retain the registered profile and offer real account con
   await expect(page.getByRole("heading", { name: "Storage & reports" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Security & session" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Google connection", exact: true })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Devices & companion" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Devices & companion" })).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Privacy & data access" })).toHaveCount(0);
   const nav = page.getByRole("navigation", { name: "Account settings sections" });
+  await expect(nav.getByRole("link", { name: "Devices", exact: true })).toHaveCount(0);
   await nav.getByRole("link", { name: "Storage", exact: true }).click();
+  await expect(nav.getByRole("link", { name: "Storage", exact: true })).toHaveAttribute("aria-current", "page");
   await expect(page.getByRole("button", { name: "Refresh storage", exact: true })).toBeEnabled();
   await page.getByLabel("Warning threshold (%)", { exact: true }).fill("95");
   await page.getByRole("button", { name: "Save warning settings" }).click();
@@ -85,7 +101,8 @@ test("detailed settings retain the registered profile and offer real account con
   await page.screenshot({ path: "test-results/account-settings-mobile.png", fullPage: true });
 });
 
-test("verified navigation keeps the shell visible while account rechecks are pending", async ({ page, context }) => {
+test("verified navigation keeps the shell visible while account rechecks are pending", async ({ page, context, baseURL }) => {
+  const cors = corsHeaders(baseURL!);
   await page.goto("/app/settings");
   await expect(page.getByRole("heading", { name: "Registered profile" })).toBeVisible();
   await page.getByRole("button", { name: "Collapse sidebar" }).click();

@@ -1,6 +1,9 @@
 # Guardrail
 
-Guardrail is an assistant for organizing Gmail and Google Drive content, reviewing cleanup suggestions, and monitoring registered-device storage.
+Guardrail is a workspace for reviewing and cleaning up Gmail and Google Drive content.
+
+The current web app focuses on Gmail and Google Drive. Device registration and
+Windows companion setup described in earlier milestones are historical.
 
 ## Current milestone
 
