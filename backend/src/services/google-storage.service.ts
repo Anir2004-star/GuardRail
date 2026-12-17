@@ -279,7 +279,16 @@ async function canDeleteFromTrash(url: string, source: "gmail" | "drive", header
   const drive = z.object({ ownedByMe: z.boolean().optional(), trashed: z.boolean(), capabilities: z.object({ canDelete: z.boolean().optional() }) }).parse(metadata);
   return drive.ownedByMe === true && drive.trashed && drive.capabilities.canDelete === true;
 }
-export async function readStorage(userId: string, email: string, trash = false, page?: { source: "gmail" | "drive"; cursor: string }) {
+type GoogleRead = (url: string) => Promise<unknown>;
+
+async function readGoogleQuota(get: GoogleRead, email: string) {
+  const raw = await get("https://www.googleapis.com/drive/v3/about?fields=user(emailAddress),storageQuota");
+  const about = z.object({ user: z.object({ emailAddress: z.email() }), storageQuota: z.unknown() }).parse(raw);
+  if (about.user.emailAddress.toLowerCase() !== email.toLowerCase()) throw unavailable();
+  return parseQuota(about.storageQuota);
+}
+
+async function readConnectedStorage<T extends object>(userId: string, email: string, read: (get: GoogleRead) => Promise<T>, problem: string) {
   const connection = await prisma.googleStorageConnection.findUnique({ where: { userId } });
   const configured = storageConfigured();
   if (!connection || connection.email.toLowerCase() !== email.toLowerCase()) return { configured, connected: false, email, connectedAt: null, snapshot: null };
@@ -293,14 +302,26 @@ export async function readStorage(userId: string, email: string, trash = false, 
       const response = await fetch(url, { headers: { Authorization: `Bearer ${access.token}` }, signal, redirect: "error" });
       if (!response.ok) throw unavailable(); return response.json() as Promise<unknown>;
     };
+    const snapshot = await read(get);
+    const stillConnected = await prisma.googleStorageConnection.findUnique({ where: { userId } });
+    if (!stillConnected || stillConnected.refreshCipher !== connection.refreshCipher) return { configured, connected: false, email, connectedAt: null, snapshot: null };
+    return { ...base, snapshot: { ...snapshot, fetchedAt: new Date().toISOString() } };
+  } catch { return { ...base, snapshot: null, problem }; }
+}
+
+export function readStorageQuota(userId: string, email: string) {
+  return readConnectedStorage(userId, email, async get => ({ quota: await readGoogleQuota(get, email) }),
+    "Google storage usage could not be refreshed. Try again or reconnect your Google account.");
+}
+
+export function readStorage(userId: string, email: string, trash = false, page?: { source: "gmail" | "drive"; cursor: string }) {
+  return readConnectedStorage(userId, email, async get => {
     const cursor = page ? `&pageToken=${encodeURIComponent(page.cursor)}` : "";
-    const [aboutRaw, filesRaw, messagesRaw] = await Promise.all([
-      get("https://www.googleapis.com/drive/v3/about?fields=user(emailAddress),storageQuota"),
+    const [quota, filesRaw, messagesRaw] = await Promise.all([
+      readGoogleQuota(get, email),
       page?.source === "gmail" ? {} : get(`https://www.googleapis.com/drive/v3/files?pageSize=100&q=trashed%3D${trash}&orderBy=modifiedTime%20desc&fields=nextPageToken,incompleteSearch,files(id,name,mimeType,size,modifiedTime)${cursor}`),
       page?.source === "drive" ? {} : get(`https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=50&includeSpamTrash=${trash}${trash ? "&labelIds=TRASH" : ""}${cursor}`),
     ]);
-    const about = z.object({ user: z.object({ emailAddress: z.email() }), storageQuota: z.unknown() }).parse(aboutRaw);
-    if (about.user.emailAddress.toLowerCase() !== email.toLowerCase()) throw unavailable();
     const drive = z.object({ nextPageToken: z.string().optional(), incompleteSearch: z.boolean().optional(), files: z.array(z.object({ id: text, name: text, mimeType: text, size: numericBytes.optional(), modifiedTime: z.string().datetime({ offset: true }).optional() })).max(100).default([]) }).parse(filesRaw);
     const messageList = z.object({ messages: z.array(z.object({ id: z.string().regex(/^[a-zA-Z0-9_-]+$/).max(128) })).max(50).default([]), nextPageToken: z.string().optional() }).parse(messagesRaw);
     const gmail: { id: string; name: string; bytes: number; modifiedAt: string | null; type: string }[] = [];
@@ -313,11 +334,9 @@ export async function readStorage(userId: string, email: string, trash = false, 
         return { id: msg.id, name: msg.payload?.headers?.find(h => h.name.toLowerCase() === "subject")?.value || "(No subject)", bytes: msg.sizeEstimate, modifiedAt: Number.isFinite(timestamp) && timestamp <= 8640000000000000 ? new Date(timestamp).toISOString() : null, type: "Email" };
       })); gmail.push(...batch);
     }
-    const stillConnected = await prisma.googleStorageConnection.findUnique({ where: { userId } });
-    if (!stillConnected || stillConnected.refreshCipher !== connection.refreshCipher) return { configured, connected: false, email, connectedAt: null, snapshot: null };
-    return { ...base, snapshot: { fetchedAt: new Date().toISOString(), quota: parseQuota(about.storageQuota),
+    return { quota,
       drive: { items: drive.files.map(f => ({ id: f.id, name: f.name, bytes: f.size ?? null, type: f.mimeType, modifiedAt: f.modifiedTime ?? null })), partial: !!drive.nextPageToken || !!drive.incompleteSearch, nextCursor: drive.nextPageToken ?? null },
       gmail: { items: gmail, partial: !!messageList.nextPageToken, nextCursor: messageList.nextPageToken ?? null },
-    } };
-  } catch { return { ...base, snapshot: null, problem: "Google data could not be read. Enable Gmail and Drive APIs, check permissions, or reconnect your account." }; }
+    };
+  }, "Google data could not be read. Enable Gmail and Drive APIs, check permissions, or reconnect your account.");
 }

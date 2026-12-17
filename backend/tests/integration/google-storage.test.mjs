@@ -97,6 +97,11 @@ test('real provider metadata and quota are scoped to owner and private credentia
   assert.ok(!connection.refreshCipher.includes(refresh));
   const response = await read(token); const data = await response.json(); assert.equal(data.connected, true);
   assert.equal(data.snapshot.quota.usedBytes, 2048); assert.equal(data.snapshot.drive.items[0].name, 'Real test document');
+  const quotaResponse = await realFetch(`${base}/api/v1/google-storage/quota`, { headers: headers(token) });
+  assert.equal(quotaResponse.status, 200);
+  const quotaOnly = (await quotaResponse.json()).snapshot;
+  assert.deepEqual(quotaOnly.quota, data.snapshot.quota);
+  assert.deepEqual(Object.keys(quotaOnly).sort(), ['fetchedAt', 'quota']);
   assert.equal(data.snapshot.drive.partial, true); assert.equal(data.snapshot.gmail.items[0].name, 'Actual message subject');
   assert.ok(!JSON.stringify(data).includes(refresh)); assert.ok(!JSON.stringify(data).includes('isolated-provider-access-token'));
   assert.equal((await (await read(otherToken)).json()).connected, false);

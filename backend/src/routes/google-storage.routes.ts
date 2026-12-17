@@ -3,7 +3,7 @@ import { rateLimit } from "express-rate-limit";
 import { env } from "../config/env.js";
 import { requireAuth } from "../middleware/require-auth.js";
 import { requireAuthOrigin } from "../middleware/require-auth-origin.js";
-import { beginStorage, callbackPath, completeStorage, disconnectStorage, readCleanupActivity, readStorage, storageCookie, trashItems } from "../services/google-storage.service.js";
+import { beginStorage, callbackPath, completeStorage, disconnectStorage, readCleanupActivity, readStorage, readStorageQuota, storageCookie, trashItems } from "../services/google-storage.service.js";
 import { z } from "zod";
 import { GoogleAuthError } from "../auth/google-identity.js";
 
@@ -34,6 +34,10 @@ googleStorageRouter.get(["/activity", "/activity/:before"], googleRequestLimit()
   const input = z.uuid().optional().safeParse(req.params.before);
   if (!input.success || Object.keys(req.query).length) throw new GoogleAuthError(400, "INVALID_PAGE", "Invalid activity page.");
   res.json(await readCleanupActivity(res.locals.authUser.id, input.data));
+});
+googleStorageRouter.get("/quota", googleRequestLimit(), requireAuth, async (req, res) => {
+  if (Object.keys(req.query).length) throw new GoogleAuthError(400, "INVALID_REQUEST", "Query parameters are not supported.");
+  res.json(await readStorageQuota(res.locals.authUser.id, res.locals.authUser.email));
 });
 googleStorageRouter.use(limit, requireAuth);
 googleStorageRouter.use((req, _res, next) => {

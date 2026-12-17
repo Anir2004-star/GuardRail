@@ -5,12 +5,24 @@ import { useAuthSession } from "@/components/auth-store";
 import { restoreOrRenewSession } from "./session-coordinator";
 const bytes = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const item = z.object({ id: z.string(), name: z.string(), bytes: bytes.nullable(), type: z.string(), modifiedAt: z.string().datetime({ offset: true }).nullable() });
-export const googleStorageSchema = z.object({
+const googleConnection = z.object({
   configured: z.boolean(), connected: z.boolean(), email: z.email(), connectedAt: z.string().datetime({ offset: true }).nullable(), problem: z.string().optional(),
-  snapshot: z.object({ fetchedAt: z.string().datetime({ offset: true }), quota: z.object({ usedBytes: bytes, driveBytes: bytes.nullable(), limitBytes: bytes.nullable() }),
+});
+const googleQuotaSnapshot = z.object({
+  fetchedAt: z.string().datetime({ offset: true }),
+  quota: z.object({ usedBytes: bytes, driveBytes: bytes.nullable(), limitBytes: bytes.nullable() }),
+});
+export const googleStorageSchema = googleConnection.extend({
+  snapshot: googleQuotaSnapshot.extend({
     gmail: z.object({ partial: z.boolean(), items: z.array(item).max(50), nextCursor: z.string().max(6144).nullish() }), drive: z.object({ partial: z.boolean(), items: z.array(item).max(100), nextCursor: z.string().max(6144).nullish() }),
   }).nullable(),
 }).refine(value => !value.snapshot || value.connected);
+const googleStorageQuotaSchema = googleConnection.extend({ snapshot: googleQuotaSnapshot.nullable() })
+  .refine(value => !value.snapshot || value.connected);
+export type GoogleStorageQuota = z.infer<typeof googleStorageQuotaSchema>;
+export function getGoogleStorageQuota() {
+  return authenticatedGet("/api/v1/google-storage/quota", googleStorageQuotaSchema);
+}
 export type GoogleStorage = z.infer<typeof googleStorageSchema>;
 export function getGoogleStorage() { return authenticatedGet("/api/v1/google-storage", googleStorageSchema, { deduplicate: true }); }
 export function getGoogleTrash() { return authenticatedGet("/api/v1/google-storage/trash", googleStorageSchema); }

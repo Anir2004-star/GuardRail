@@ -124,3 +124,31 @@ test("verified navigation keeps the shell visible while account rechecks are pen
     await expect(page.locator(".auth-gate")).toHaveCount(0);
   } finally { release(); }
 });
+
+test("visible storage settings refresh Google usage as it rises and falls", async ({ page, context, baseURL }) => {
+  const headers = corsHeaders(baseURL!);
+  const gibibyte = 1024 ** 3;
+  let usedGiB = 9;
+  await context.route("**/api/v1/google-storage/quota", async route => {
+    if (route.request().method() === "OPTIONS") {
+      await route.fulfill({ status: 204, headers });
+      return;
+    }
+    await route.fulfill({ headers, json: {
+      configured: true, connected: true, email: user.email, connectedAt: "2026-11-01T12:00:00Z",
+      snapshot: {
+        fetchedAt: "2026-12-18T07:00:00Z",
+        quota: { usedBytes: usedGiB * gibibyte, driveBytes: 70 * 1024 ** 2, limitBytes: 5120 * gibibyte },
+      },
+    } });
+  });
+  await page.clock.install();
+  await page.goto("/app/settings/storage");
+  await expect(page.getByText("0.18% of the reported quota used.")).toBeVisible();
+  usedGiB = 18;
+  await page.clock.fastForward(61_000);
+  await expect(page.getByText("18.00 GiB", { exact: true })).toBeVisible();
+  usedGiB = 4;
+  await page.clock.fastForward(61_000);
+  await expect(page.getByText("4.00 GiB", { exact: true })).toBeVisible();
+});
