@@ -44,7 +44,6 @@ function ProductPreview() {
           <span className="preview-nav active">Overview</span>
           <span className="preview-nav">Search</span>
           <span className="preview-nav">Recommendations</span>
-          <span className="preview-nav">Protected</span>
           <span className="preview-nav">Connections</span>
         </aside>
         <div className="preview-content">

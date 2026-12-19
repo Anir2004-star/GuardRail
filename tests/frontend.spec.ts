@@ -31,7 +31,8 @@ test("all sidebar pages navigate with real identity and no sample actions", asyn
   await page.goto("/app/dashboard");
   const nav = page.getByRole("navigation", { name: "Workspace navigation" });
   await expect(nav.getByRole("link", { name: "My devices", exact: true })).toHaveCount(0);
-  for (const name of ["AI Assistant", "Connections", "Cleanup Review", "Protected Items", "Activity", "Settings", "Overview"]) {
+  await expect(nav.getByRole("link", { name: "Protected Items", exact: true })).toHaveCount(0);
+  for (const name of ["AI Assistant", "Connections", "Cleanup Review", "Activity", "Settings", "Overview"]) {
     await nav.getByRole("link", { name, exact: true }).click();
     await expect(nav.getByRole("link", { name, exact: true })).toHaveAttribute("aria-current", "page");
     await expect(page.locator("main h1")).toBeVisible();
@@ -45,7 +46,7 @@ test("all sidebar pages navigate with real identity and no sample actions", asyn
   expect(errors).toEqual([]);
 });
 test("unimplemented actions are honest and cannot mutate provider data", async ({ page }) => {
-  for (const route of ["protected", "organize", "restore", "execution/old-demo-id"]) {
+  for (const route of ["organize", "restore", "execution/old-demo-id"]) {
     await page.goto(`/app/${route}`);
     await expect(page.getByRole("heading", { name: "This action is not available yet" })).toBeVisible();
     await expect(page.getByRole("button", { name: /Approve|Execute|Move selected|Restore sample/ })).toHaveCount(0);
